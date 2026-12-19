@@ -1,0 +1,16 @@
+node_modules
+app/node_modules
+app/dist
+.pnpm-store
+.npm-cache
+.npmrc
+app/.npmrc
+.git
+.test-tmp
+data/workspaces
+data/media
+data/exports
+data/capcut.db.json
+quarantine
+repos
+*.log

@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: capcut-web-studio
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "10000"
+      - key: DATA_DIR
+        value: /tmp/capcut-data
+      - key: ALLOWED_ORIGIN
+        value: "*"
+      - key: MAX_UPLOAD_MB
+        value: "128"
+      - key: MAX_CONCURRENT_EXPORTS
+        value: "1"
+      - key: MAX_QUEUED_EXPORTS
+        value: "3"
+      - key: EXPORT_TTL_HOURS
+        value: "6"

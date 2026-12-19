@@ -1,0 +1,5439 @@
+{
+  "effects": [
+    {
+      "id": "concat.adjust",
+      "name": "Adjust",
+      "kind": "filter",
+      "category": "Adjust",
+      "order": 0,
+      "intensityKey": "exposure",
+      "description": "The manual colour panel every picture clip carries: exposure, tone, balance, sharpness and edge.",
+      "params": [
+        {
+          "key": "temperature",
+          "label": "Temperature",
+          "min": 2000,
+          "max": 11000,
+          "default": 6500,
+          "step": 50,
+          "unit": "K",
+          "options": null
+        },
+        {
+          "key": "tint",
+          "label": "Tint",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "saturation",
+          "label": "Saturation",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "exposure",
+          "label": "Exposure",
+          "min": -3,
+          "max": 3,
+          "default": 0,
+          "step": 0.05,
+          "unit": "EV",
+          "options": null
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "highlights",
+          "label": "Highlights",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "shadows",
+          "label": "Shadows",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "whites",
+          "label": "Whites",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "blacks",
+          "label": "Blacks",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "sharpen",
+          "label": "Sharpen",
+          "min": 0,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "fade",
+          "label": "Fade",
+          "min": 0,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "vignette",
+          "label": "Vignette",
+          "min": 0,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "lift",
+          "label": "Lift",
+          "min": -1,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "gamma",
+          "label": "Gamma",
+          "min": -1,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "gain",
+          "label": "Gain",
+          "min": -1,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "luma",
+          "label": "Luma",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "red",
+          "label": "Red",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "green",
+          "label": "Green",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "blue",
+          "label": "Blue",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.dissolve",
+      "name": "Dissolve",
+      "kind": "transition",
+      "category": "Basic",
+      "order": 0,
+      "intensityKey": null,
+      "description": "One shot melts evenly into the next.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.blur-dissolve",
+      "name": "Blur Dissolve",
+      "kind": "transition",
+      "category": "Dissolve",
+      "order": 1,
+      "intensityKey": null,
+      "description": "Both shots go soft towards the cut and the swap happens inside the blur, then the next one comes back into focus.",
+      "params": [
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.fade-black",
+      "name": "Fade to Black",
+      "kind": "transition",
+      "category": "Basic",
+      "order": 1,
+      "intensityKey": null,
+      "description": "The last shot sinks evenly into darkness, and the next one rises out of it.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.flash",
+      "name": "Flash",
+      "kind": "effect",
+      "category": "Flash",
+      "order": 1,
+      "intensityKey": "amount",
+      "description": "One burst of light when the clip or layer starts, fading back to the picture. Drop it on the beat.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Brightness",
+          "min": 0,
+          "max": 100,
+          "default": 85,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "length",
+          "label": "Length",
+          "min": 0.05,
+          "max": 2,
+          "default": 0.4,
+          "step": 0.05,
+          "unit": "s",
+          "options": null
+        },
+        {
+          "key": "colour",
+          "label": "Colour",
+          "min": 0,
+          "max": 4294967295,
+          "default": 4294967295,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.flash-transition",
+      "name": "Flash",
+      "kind": "transition",
+      "category": "Light",
+      "order": 1,
+      "intensityKey": null,
+      "description": "A quick burst of light hides the cut: the last shot blows out and the next one comes out of the glare.",
+      "params": [
+        {
+          "key": "colour",
+          "label": "Colour",
+          "min": 0,
+          "max": 2,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "strength",
+          "label": "Brightness",
+          "min": 20,
+          "max": 100,
+          "default": 100,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.glitch",
+      "name": "Glitch",
+      "kind": "effect",
+      "category": "Glitch",
+      "order": 1,
+      "intensityKey": "amount",
+      "description": "A broken signal: blocks of the picture jump sideways, lines tear, colours slip apart and scan lines show.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 1,
+          "max": 30,
+          "default": 10,
+          "step": 1,
+          "unit": "/s",
+          "options": null
+        },
+        {
+          "key": "split",
+          "label": "Colour Split",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.old-film",
+      "name": "Old Film",
+      "kind": "effect",
+      "category": "Film",
+      "order": 1,
+      "intensityKey": "age",
+      "description": "Film run through an old projector: faded warm colour, grain, dark corners, a frame that weaves and flickers, scratches and dust.",
+      "params": [
+        {
+          "key": "age",
+          "label": "Age",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "scratches",
+          "label": "Scratches and Dust",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "grain",
+          "label": "Grain",
+          "min": 0,
+          "max": 100,
+          "default": 45,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.split-screen",
+      "name": "Split Screen",
+      "kind": "effect",
+      "category": "Split & Mirror",
+      "order": 1,
+      "intensityKey": null,
+      "description": "The picture repeated in tiles: two side by side or stacked, three, four or nine, with a gap between them.",
+      "params": [
+        {
+          "key": "tiles",
+          "label": "Tiles",
+          "min": 0,
+          "max": 5,
+          "default": 4,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "gap",
+          "label": "Gap",
+          "min": 0,
+          "max": 100,
+          "default": 25,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "colour",
+          "label": "Gap Colour",
+          "min": 0,
+          "max": 4294967295,
+          "default": 255,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.fade-white",
+      "name": "Fade to White",
+      "kind": "transition",
+      "category": "Basic",
+      "order": 2,
+      "intensityKey": null,
+      "description": "The last shot washes out to a clean white, and the next one settles back out of the glare.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.film-burn",
+      "name": "Film Burn",
+      "kind": "transition",
+      "category": "Dissolve",
+      "order": 2,
+      "intensityKey": null,
+      "description": "A warm over-exposed flash burns through the cut.",
+      "params": [
+        {
+          "key": "heat",
+          "label": "Heat",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.mirror",
+      "name": "Mirror",
+      "kind": "effect",
+      "category": "Split & Mirror",
+      "order": 2,
+      "intensityKey": null,
+      "description": "One half of the picture reflected onto the other, or one quarter into all four corners.",
+      "params": [
+        {
+          "key": "mode",
+          "label": "Mirror",
+          "min": 0,
+          "max": 4,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.strobe",
+      "name": "Strobe",
+      "kind": "effect",
+      "category": "Flash",
+      "order": 2,
+      "intensityKey": "amount",
+      "description": "Flashes of light over and over at a steady speed, like a club light.",
+      "params": [
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 1,
+          "max": 20,
+          "default": 6,
+          "step": 0.5,
+          "unit": "/s",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Brightness",
+          "min": 0,
+          "max": 100,
+          "default": 90,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "colour",
+          "label": "Colour",
+          "min": 0,
+          "max": 4294967295,
+          "default": 4294967295,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.vhs-tracking",
+      "name": "VHS Tracking",
+      "kind": "effect",
+      "category": "Retro",
+      "order": 2,
+      "intensityKey": "wear",
+      "description": "A worn tape playing back: the picture wobbles, a band of torn lines rolls down the frame, colours smear and the bottom edge frays.",
+      "params": [
+        {
+          "key": "wear",
+          "label": "Wear",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "tracking",
+          "label": "Rolling Band",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "noise",
+          "label": "Noise",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.crt",
+      "name": "CRT",
+      "kind": "effect",
+      "category": "Retro",
+      "order": 3,
+      "intensityKey": "lines",
+      "description": "The picture on an old tube television: a curved glass screen, glowing lines of light over a fine pattern of red, green and blue, darker corners and a faint flicker.",
+      "params": [
+        {
+          "key": "curve",
+          "label": "Curve",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "lines",
+          "label": "Lines",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "mask",
+          "label": "Mask",
+          "min": 0,
+          "max": 100,
+          "default": 45,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "glow",
+          "label": "Glow",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "flicker",
+          "label": "Flicker",
+          "min": 0,
+          "max": 100,
+          "default": 25,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.flicker",
+      "name": "Flicker",
+      "kind": "effect",
+      "category": "Flash",
+      "order": 3,
+      "intensityKey": "amount",
+      "description": "The light stutters and dips at random, like a failing bulb or an old projector.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 55,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 2,
+          "max": 30,
+          "default": 12,
+          "step": 1,
+          "unit": "/s",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.kaleidoscope",
+      "name": "Kaleidoscope",
+      "kind": "effect",
+      "category": "Split & Mirror",
+      "order": 3,
+      "intensityKey": "zoom",
+      "description": "The picture reflected round the centre into a ring of mirrored slices that can turn slowly.",
+      "params": [
+        {
+          "key": "pieces",
+          "label": "Slices",
+          "min": 3,
+          "max": 16,
+          "default": 6,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "spin",
+          "label": "Turn Speed",
+          "min": 0,
+          "max": 100,
+          "default": 15,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "zoom",
+          "label": "Zoom",
+          "min": 0,
+          "max": 100,
+          "default": 30,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.zoom-transition",
+      "name": "Zoom",
+      "kind": "transition",
+      "category": "Zoom",
+      "order": 3,
+      "intensityKey": null,
+      "description": "One unbroken push of the camera: into the last shot and on out of it into the next, streaked by the speed.",
+      "params": [
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 1,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.beat-pulse",
+      "name": "Beat Pulse",
+      "kind": "effect",
+      "category": "Flash",
+      "order": 4,
+      "intensityKey": "amount",
+      "description": "The picture brightens on every beat of a tempo and falls back between them. Put the clip where the first beat lands.",
+      "params": [
+        {
+          "key": "bpm",
+          "label": "Tempo",
+          "min": 40,
+          "max": 240,
+          "default": 120,
+          "step": 1,
+          "unit": "BPM",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Brightness",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "length",
+          "label": "Hit Length",
+          "min": 10,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.scan-lines",
+      "name": "Scan Lines",
+      "kind": "effect",
+      "category": "Retro",
+      "order": 4,
+      "intensityKey": "strength",
+      "description": "Dark lines across the picture, as on an old screen: as many, as thick and as dark as you like, still or drifting, every other line dimming in turn.",
+      "params": [
+        {
+          "key": "count",
+          "label": "Count",
+          "min": 60,
+          "max": 720,
+          "default": 180,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "thickness",
+          "label": "Thickness",
+          "min": 10,
+          "max": 90,
+          "default": 45,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "roll",
+          "label": "Roll",
+          "min": 0,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "interlace",
+          "label": "Interlace",
+          "min": 0,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.shake",
+      "name": "Shake",
+      "kind": "effect",
+      "category": "Shake",
+      "order": 4,
+      "intensityKey": "amount",
+      "description": "A camera that will not keep still: a handheld drift, a nervous jitter or a quake, with a turn and a smear of its own.",
+      "params": [
+        {
+          "key": "style",
+          "label": "Style",
+          "min": 0,
+          "max": 2,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "rotation",
+          "label": "Rotation",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "blur",
+          "label": "Motion Blur",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.slide",
+      "name": "Slide",
+      "kind": "transition",
+      "category": "Slide",
+      "order": 4,
+      "intensityKey": null,
+      "description": "The next shot glides in over the last one and settles, casting a soft shadow on the shot it covers.",
+      "params": [
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 3,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.impact",
+      "name": "Impact",
+      "kind": "effect",
+      "category": "Shake",
+      "order": 5,
+      "intensityKey": "amount",
+      "description": "One hard hit when the clip or layer starts: the frame jolts, punches in and rings out. Drop it on the beat.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "length",
+          "label": "Length",
+          "min": 0.1,
+          "max": 2,
+          "default": 0.45,
+          "step": 0.05,
+          "unit": "s",
+          "options": null
+        },
+        {
+          "key": "punch",
+          "label": "Zoom Punch",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 2,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "blur",
+          "label": "Motion Blur",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.push",
+      "name": "Push",
+      "kind": "transition",
+      "category": "Slide",
+      "order": 5,
+      "intensityKey": null,
+      "description": "The next shot shoves the last one out of frame, both moving as one, with a streak of motion blur at full speed.",
+      "params": [
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 3,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.rgb-flash",
+      "name": "RGB Flash",
+      "kind": "effect",
+      "category": "Flash",
+      "order": 5,
+      "intensityKey": "amount",
+      "description": "Red, green and blue jump apart in a bright hit and snap back, again and again.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 0.5,
+          "max": 8,
+          "default": 2,
+          "step": 0.5,
+          "unit": "/s",
+          "options": null
+        },
+        {
+          "key": "split",
+          "label": "Split",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.beat-shake",
+      "name": "Beat Shake",
+      "kind": "effect",
+      "category": "Shake",
+      "order": 6,
+      "intensityKey": "amount",
+      "description": "A hit on every beat at the tempo you set, each knocked a different way, from the moment the clip or layer starts.",
+      "params": [
+        {
+          "key": "bpm",
+          "label": "Tempo",
+          "min": 40,
+          "max": 240,
+          "default": 120,
+          "step": 1,
+          "unit": "BPM",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "length",
+          "label": "Hit Length",
+          "min": 10,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "punch",
+          "label": "Zoom Punch",
+          "min": 0,
+          "max": 100,
+          "default": 30,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "blur",
+          "label": "Motion Blur",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.spin",
+      "name": "Spin",
+      "kind": "transition",
+      "category": "Spin",
+      "order": 6,
+      "intensityKey": null,
+      "description": "The frame whirls round, blurring as it turns, and the next shot spins out of the turn and comes to rest.",
+      "params": [
+        {
+          "key": "turns",
+          "label": "Turns",
+          "min": 0.5,
+          "max": 2,
+          "default": 1,
+          "step": 0.25,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.zoom-pulse",
+      "name": "Zoom Pulse",
+      "kind": "effect",
+      "category": "Shake",
+      "order": 6,
+      "intensityKey": "amount",
+      "description": "The picture punches in on every beat of a tempo and eases back out, streaked by the speed of the zoom.",
+      "params": [
+        {
+          "key": "bpm",
+          "label": "Tempo",
+          "min": 40,
+          "max": 240,
+          "default": 120,
+          "step": 1,
+          "unit": "BPM",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Zoom",
+          "min": 0,
+          "max": 100,
+          "default": 45,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "blur",
+          "label": "Motion Blur",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.prism-shake",
+      "name": "Prism Shake",
+      "kind": "effect",
+      "category": "Shake",
+      "order": 7,
+      "intensityKey": "amount",
+      "description": "Red, green and blue each shake on their own, so every edge fringes with colour as the frame trembles.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "split",
+          "label": "Split",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.swirl",
+      "name": "Swirl",
+      "kind": "transition",
+      "category": "Spin",
+      "order": 7,
+      "intensityKey": null,
+      "description": "Both shots twist round the centre like water down a drain, and the next one untwists out of the whirl.",
+      "params": [
+        {
+          "key": "twist",
+          "label": "Twist",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.glitch-transition",
+      "name": "Glitch",
+      "kind": "transition",
+      "category": "Glitch",
+      "order": 8,
+      "intensityKey": null,
+      "description": "The picture breaks into torn bands that jump sideways and flicker between the two shots until the next one holds.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.rgb-split-wipe",
+      "name": "RGB Split",
+      "kind": "transition",
+      "category": "Glitch",
+      "order": 9,
+      "intensityKey": null,
+      "description": "Red, green and blue tear apart through the cut, each switching shots at its own moment, and lock back together.",
+      "params": [
+        {
+          "key": "spread",
+          "label": "Spread",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.blur-frame",
+      "name": "Blur Frame",
+      "kind": "effect",
+      "category": "Blur",
+      "order": 10,
+      "intensityKey": "blur",
+      "description": "The picture shrunk in the middle of the frame over a blurred, enlarged copy of itself, with a soft shadow round its edge.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Picture Size",
+          "min": 40,
+          "max": 95,
+          "default": 78,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "blur",
+          "label": "Blur",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "shade",
+          "label": "Darken Background",
+          "min": 0,
+          "max": 100,
+          "default": 25,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.exposure",
+      "name": "Exposure",
+      "kind": "effect",
+      "category": "Color",
+      "order": 10,
+      "intensityKey": "stops",
+      "description": "Brighter or darker by stops of light, as the lens would make it, highlights kept.",
+      "params": [
+        {
+          "key": "stops",
+          "label": "Exposure",
+          "min": -4,
+          "max": 4,
+          "default": 0,
+          "step": 0.05,
+          "unit": "EV",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.fresh",
+      "name": "Fresh",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 10,
+      "intensityKey": "pop",
+      "description": "Daylight footage made to pop: midtones lifted, colour brought up where it is muted, a breath of mint in the brightest whites, skin left alone.",
+      "params": [
+        {
+          "key": "pop",
+          "label": "Pop",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.lens-flare",
+      "name": "Lens Flare",
+      "kind": "effect",
+      "category": "Light",
+      "order": 10,
+      "intensityKey": "amount",
+      "description": "A bright light shining into the lens: a glowing source, a streak across it, a faint ring, and reflections strung through the middle of the frame.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Brightness",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "x",
+          "label": "Light X",
+          "min": 0,
+          "max": 100,
+          "default": 72,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "y",
+          "label": "Light Y",
+          "min": 0,
+          "max": 100,
+          "default": 26,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.linear-wipe",
+      "name": "Linear Wipe",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 10,
+      "intensityKey": null,
+      "description": "A straight line crosses the frame and leaves the next shot behind it.",
+      "params": [
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 3,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "softness",
+          "label": "Softness",
+          "min": 0,
+          "max": 100,
+          "default": 20,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.pitch",
+      "name": "Pitch",
+      "kind": "audio",
+      "category": "Voice",
+      "order": 10,
+      "intensityKey": "semitones",
+      "description": "Up or down by semitones, the length untouched.",
+      "params": [
+        {
+          "key": "semitones",
+          "label": "Semitones",
+          "min": -12,
+          "max": 12,
+          "default": 0,
+          "step": 0.5,
+          "unit": "st",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.sweet",
+      "name": "Sweet",
+      "kind": "audio",
+      "category": "Voice",
+      "order": 10,
+      "intensityKey": "amount",
+      "description": "A brighter, lighter, closer voice. Pitch at 0 follows the amount.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 65,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "pitch",
+          "label": "Pitch",
+          "min": 0,
+          "max": 8,
+          "default": 0,
+          "step": 0.5,
+          "unit": "st",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.contrast",
+      "name": "Contrast",
+      "kind": "effect",
+      "category": "Color",
+      "order": 11,
+      "intensityKey": "amount",
+      "description": "More or less contrast in stops about middle grey, highlights past white kept and black never crushed.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Contrast",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.deep",
+      "name": "Deep",
+      "kind": "audio",
+      "category": "Voice",
+      "order": 11,
+      "intensityKey": "pitch",
+      "description": "Lower and fuller.",
+      "params": [
+        {
+          "key": "pitch",
+          "label": "Pitch",
+          "min": -8,
+          "max": -1,
+          "default": -3,
+          "step": 0.5,
+          "unit": "st",
+          "options": null
+        },
+        {
+          "key": "body",
+          "label": "Body",
+          "min": 0,
+          "max": 8,
+          "default": 3,
+          "step": 0.5,
+          "unit": "dB",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.iris",
+      "name": "Iris",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 11,
+      "intensityKey": null,
+      "description": "A round opening grows from the centre until the next shot fills the frame.",
+      "params": [
+        {
+          "key": "softness",
+          "label": "Softness",
+          "min": 0,
+          "max": 100,
+          "default": 15,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.light-leak",
+      "name": "Light Leak",
+      "kind": "effect",
+      "category": "Light",
+      "order": 11,
+      "intensityKey": "amount",
+      "description": "Warm light spilling in at the edges of the frame, drifting and swelling slowly as on film that let the light in.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 0,
+          "max": 100,
+          "default": 30,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "colour",
+          "label": "Colour",
+          "min": 0,
+          "max": 3,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.vivid",
+      "name": "Vivid",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 11,
+      "intensityKey": "colour",
+      "description": "Colour that sings and contrast that bites, with a little edge: the look that reads as a better camera. Skin is held back from the boost.",
+      "params": [
+        {
+          "key": "colour",
+          "label": "Colour",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "punch",
+          "label": "Punch",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.chipmunk",
+      "name": "Chipmunk",
+      "kind": "audio",
+      "category": "Voice",
+      "order": 12,
+      "intensityKey": "pitch",
+      "description": "Higher and squeakier.",
+      "params": [
+        {
+          "key": "pitch",
+          "label": "Pitch",
+          "min": 3,
+          "max": 12,
+          "default": 7,
+          "step": 0.5,
+          "unit": "st",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.clean",
+      "name": "Clean",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 12,
+      "intensityKey": "amount",
+      "description": "Barely there: neutral, a gentle curve, a touch more colour, and the reds calmed so a face reads even. What a talking head wants.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.saturation",
+      "name": "Saturation",
+      "kind": "effect",
+      "category": "Color",
+      "order": 12,
+      "intensityKey": "amount",
+      "description": "Richer or greyer colour, about each pixel's own brightness.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Saturation",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.shape-wipe",
+      "name": "Shape Wipe",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 12,
+      "intensityKey": null,
+      "description": "The next shot shows through a circle, heart or star that grows from the centre until it covers the frame.",
+      "params": [
+        {
+          "key": "shape",
+          "label": "Shape",
+          "min": 0,
+          "max": 2,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "softness",
+          "label": "Softness",
+          "min": 0,
+          "max": 100,
+          "default": 15,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.light-leak-transition",
+      "name": "Light Leak",
+      "kind": "transition",
+      "category": "Light",
+      "order": 13,
+      "intensityKey": null,
+      "description": "A wash of warm light flares across the frame and the next shot is left behind it as it passes.",
+      "params": [
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.robot",
+      "name": "Robot",
+      "kind": "audio",
+      "category": "Voice",
+      "order": 13,
+      "intensityKey": "depth",
+      "description": "A metallic, modulated voice.",
+      "params": [
+        {
+          "key": "depth",
+          "label": "Depth",
+          "min": 1,
+          "max": 10,
+          "default": 5,
+          "step": 0.5,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.sharpen",
+      "name": "Sharpen",
+      "kind": "effect",
+      "category": "Basic",
+      "order": 13,
+      "intensityKey": "amount",
+      "description": "Crisper edges.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0.2,
+          "max": 3,
+          "default": 1,
+          "step": 0.05,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.soft-light",
+      "name": "Soft Light",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 13,
+      "intensityKey": "lift",
+      "description": "A matte: blacks lifted, whites eased down, contrast low, and a soft bloom in the light with cream in it. Airy and flattering.",
+      "params": [
+        {
+          "key": "lift",
+          "label": "Lift",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.white-balance",
+      "name": "White Balance",
+      "kind": "effect",
+      "category": "Color",
+      "order": 13,
+      "intensityKey": "temperature",
+      "description": "The picture as if lit warmer or cooler, and turned towards magenta or green, as the eye adapts to the light.",
+      "params": [
+        {
+          "key": "temperature",
+          "label": "Temperature",
+          "min": 2000,
+          "max": 11000,
+          "default": 6500,
+          "step": 50,
+          "unit": "K",
+          "options": null
+        },
+        {
+          "key": "tint",
+          "label": "Tint",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.color-wheels",
+      "name": "Color Wheels",
+      "kind": "effect",
+      "category": "Color",
+      "order": 14,
+      "intensityKey": null,
+      "description": "Lift, gamma and gain: the shadows, midtones and highlights each pushed towards a hue and made brighter or darker.",
+      "params": [
+        {
+          "key": "lift",
+          "label": "Lift",
+          "min": -1,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "gamma",
+          "label": "Gamma",
+          "min": -1,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "gain",
+          "label": "Gain",
+          "min": -1,
+          "max": 1,
+          "default": 0,
+          "step": 0.01,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.cube",
+      "name": "Cube",
+      "kind": "transition",
+      "category": "Spin",
+      "order": 14,
+      "intensityKey": null,
+      "description": "The two shots are neighbouring faces of a box that turns a quarter of the way round, with the turning-away face falling into shade.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.golden-hour",
+      "name": "Golden Hour",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 14,
+      "intensityKey": "glow",
+      "description": "Late light: a warm balance that keeps its brightness, orange in the highlights, a whisper of magenta in the shadows, blacks lifted a touch.",
+      "params": [
+        {
+          "key": "glow",
+          "label": "Glow",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 3500,
+          "max": 6500,
+          "default": 4600,
+          "step": 50,
+          "unit": "K",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.whip-pan",
+      "name": "Whip Pan",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 14,
+      "intensityKey": null,
+      "description": "The camera whips sideways so fast the frame smears, and lands on the next shot.",
+      "params": [
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 20,
+          "max": 100,
+          "default": 80,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.clock-wipe",
+      "name": "Clock Wipe",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 15,
+      "intensityKey": null,
+      "description": "A hand sweeps once round the face of the frame from twelve, leaving the next shot behind it.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.cloudless-sky",
+      "name": "Cloudless Sky",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 15,
+      "intensityKey": "sky",
+      "description": "Skies deeper and bluer, foliage cooler and calmer, the rest of the picture and every face untouched. Travel footage.",
+      "params": [
+        {
+          "key": "sky",
+          "label": "Sky",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "greens",
+          "label": "Greens",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.curves",
+      "name": "Curves",
+      "kind": "effect",
+      "category": "Color",
+      "order": 15,
+      "intensityKey": null,
+      "description": "The picture's levels bent along curves you draw: luma for brightness alone, then red, green and blue.",
+      "params": [
+        {
+          "key": "luma",
+          "label": "Luma",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "red",
+          "label": "Red",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "green",
+          "label": "Green",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "blue",
+          "label": "Blue",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.megaphone",
+      "name": "Megaphone",
+      "kind": "audio",
+      "category": "Voice",
+      "order": 15,
+      "intensityKey": "drive",
+      "description": "Harsh, mid-focused projection from a handheld megaphone.",
+      "params": [
+        {
+          "key": "drive",
+          "label": "Drive",
+          "min": 1,
+          "max": 10,
+          "default": 5,
+          "step": 0.5,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.zoom-blur-transition",
+      "name": "Zoom Blur",
+      "kind": "transition",
+      "category": "Zoom",
+      "order": 15,
+      "intensityKey": null,
+      "description": "The camera lunges into the last shot in a rush of streaks, and the next one rushes back out to meet it.",
+      "params": [
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.aquamarine",
+      "name": "Aquamarine",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 16,
+      "intensityKey": "water",
+      "description": "Water and sky turned aquamarine and brightened, sand and skin left warm and clean. The beach-day look creators reach for first.",
+      "params": [
+        {
+          "key": "water",
+          "label": "Water",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "brightness",
+          "label": "Brightness",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.light-leak-flash",
+      "name": "Light Leak Flash",
+      "kind": "transition",
+      "category": "Light",
+      "order": 16,
+      "intensityKey": null,
+      "description": "Organic overexposed film burn flash bridging the cut.",
+      "params": [
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 0,
+          "max": 100,
+          "default": 80,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.whisper",
+      "name": "Whisper",
+      "kind": "audio",
+      "category": "Voice",
+      "order": 16,
+      "intensityKey": "air",
+      "description": "Airy, breathy tone with attenuated low end and enhanced presence.",
+      "params": [
+        {
+          "key": "air",
+          "label": "Air",
+          "min": 1,
+          "max": 10,
+          "default": 5,
+          "step": 0.5,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.glitch-warp",
+      "name": "Glitch Warp",
+      "kind": "transition",
+      "category": "Glitch",
+      "order": 17,
+      "intensityKey": null,
+      "description": "Chromatic slice tear and digital pixel displacement transition.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 75,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.whitewash",
+      "name": "Whitewash",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 17,
+      "intensityKey": "matte",
+      "description": "Bright and matte: whites soft and cool, blacks lifted well off the floor, colour quiet. The clean minimal look of a white room.",
+      "params": [
+        {
+          "key": "matte",
+          "label": "Matte",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "cool",
+          "label": "Cool",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.linen",
+      "name": "Linen",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 18,
+      "intensityKey": "matte",
+      "description": "Whitewash's warm twin: the same soft matte with cream in the whites and a little gold in the middle. Interiors and morning light.",
+      "params": [
+        {
+          "key": "matte",
+          "label": "Matte",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.walnut",
+      "name": "Walnut",
+      "kind": "filter",
+      "category": "Everyday",
+      "order": 19,
+      "intensityKey": "warmth",
+      "description": "The café look: warm brown through the middle, greens muted to olive, contrast eased. Cosy, and kind to wood and skin alike.",
+      "params": [
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "soften",
+          "label": "Soften",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.bass",
+      "name": "Bass",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 20,
+      "intensityKey": "gain",
+      "description": "More low end.",
+      "params": [
+        {
+          "key": "gain",
+          "label": "Gain",
+          "min": 0,
+          "max": 12,
+          "default": 5,
+          "step": 0.5,
+          "unit": "dB",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.blush",
+      "name": "Blush",
+      "kind": "filter",
+      "category": "Portrait",
+      "order": 20,
+      "intensityKey": "glow",
+      "description": "Skin warmed toward peach and softened, shadows lifted so lines ease, contrast low. Portraits and talking heads; it is meant to run at half strength.",
+      "params": [
+        {
+          "key": "glow",
+          "label": "Glow",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "softness",
+          "label": "Softness",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.doors",
+      "name": "Doors",
+      "kind": "transition",
+      "category": "Slide",
+      "order": 20,
+      "intensityKey": null,
+      "description": "The last shot splits down the middle and both halves slide away, opening onto the next one - or the next shot closes in from both sides.",
+      "params": [
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 3,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.gaussian-blur",
+      "name": "Gaussian Blur",
+      "kind": "effect",
+      "category": "Blur",
+      "order": 20,
+      "intensityKey": "radius",
+      "description": "A soft, even blur.",
+      "params": [
+        {
+          "key": "radius",
+          "label": "Radius",
+          "min": 1,
+          "max": 50,
+          "default": 10,
+          "step": 1,
+          "unit": "px",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.luma-wipe",
+      "name": "Luma Wipe",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 20,
+      "intensityKey": null,
+      "description": "The next shot shows through the last one's brightest parts first and spreads into the shadows, or the other way round.",
+      "params": [
+        {
+          "key": "order",
+          "label": "Order",
+          "min": 0,
+          "max": 1,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "softness",
+          "label": "Softness",
+          "min": 0,
+          "max": 100,
+          "default": 30,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.mosaic",
+      "name": "Mosaic",
+      "kind": "transition",
+      "category": "Dissolve",
+      "order": 20,
+      "intensityKey": null,
+      "description": "The last shot breaks into growing squares that turn over one by one to the next, then sharpen back into a picture.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Tile Size",
+          "min": 2,
+          "max": 20,
+          "default": 8,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.ripple",
+      "name": "Ripple",
+      "kind": "transition",
+      "category": "Distort",
+      "order": 20,
+      "intensityKey": null,
+      "description": "Rings run out from the middle as if a stone hit water, and the next shot spreads out behind them.",
+      "params": [
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.blinds",
+      "name": "Blinds",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 21,
+      "intensityKey": null,
+      "description": "The frame turns over in strips like window blinds, one after another, the next shot on their backs.",
+      "params": [
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 1,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "count",
+          "label": "Strips",
+          "min": 3,
+          "max": 24,
+          "default": 8,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.luminous",
+      "name": "Luminous",
+      "kind": "filter",
+      "category": "Portrait",
+      "order": 21,
+      "intensityKey": "brighten",
+      "description": "Faces brightened and evened: skin lifted, reds calmed, the balance neutral, the rest of the frame left where it was.",
+      "params": [
+        {
+          "key": "brighten",
+          "label": "Brighten",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "even",
+          "label": "Even",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.treble",
+      "name": "Treble",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 21,
+      "intensityKey": "gain",
+      "description": "More sparkle.",
+      "params": [
+        {
+          "key": "gain",
+          "label": "Gain",
+          "min": 0,
+          "max": 12,
+          "default": 4,
+          "step": 0.5,
+          "unit": "dB",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.bright",
+      "name": "Bright",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 22,
+      "intensityKey": "gain",
+      "description": "Air and presence: a lift above six kilohertz.",
+      "params": [
+        {
+          "key": "gain",
+          "label": "Gain",
+          "min": 0,
+          "max": 12,
+          "default": 5,
+          "step": 0.5,
+          "unit": "dB",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.motion-blur",
+      "name": "Motion Blur",
+      "kind": "effect",
+      "category": "Blur",
+      "order": 22,
+      "intensityKey": "length",
+      "description": "A streak along a line, as if the camera panned.",
+      "params": [
+        {
+          "key": "length",
+          "label": "Length",
+          "min": 2,
+          "max": 60,
+          "default": 18,
+          "step": 1,
+          "unit": "px",
+          "options": null
+        },
+        {
+          "key": "angle",
+          "label": "Angle",
+          "min": -90,
+          "max": 90,
+          "default": 0,
+          "step": 1,
+          "unit": "°",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.page-curl",
+      "name": "Page Curl",
+      "kind": "transition",
+      "category": "Wipe",
+      "order": 22,
+      "intensityKey": null,
+      "description": "The last shot lifts like a page and rolls back over itself, its pale underside showing, to uncover the next shot beneath - from a bottom corner, or straight across from a side.",
+      "params": [
+        {
+          "key": "direction",
+          "label": "Direction",
+          "min": 0,
+          "max": 3,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.telephone",
+      "name": "Telephone",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 22,
+      "intensityKey": "drive",
+      "description": "The narrow band of a phone line.",
+      "params": [
+        {
+          "key": "drive",
+          "label": "Drive",
+          "min": 0,
+          "max": 10,
+          "default": 3,
+          "step": 0.5,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.zoom-blur",
+      "name": "Zoom Blur",
+      "kind": "effect",
+      "category": "Blur",
+      "order": 23,
+      "intensityKey": "amount",
+      "description": "A rush towards a point, as if the lens zoomed during the shot.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 25,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "x",
+          "label": "Centre X",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "y",
+          "label": "Centre Y",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.radio",
+      "name": "Radio",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 24,
+      "intensityKey": "noise",
+      "description": "A small speaker on a long wave: narrow band, a little crunch.",
+      "params": [
+        {
+          "key": "noise",
+          "label": "Noise",
+          "min": 0,
+          "max": 100,
+          "default": 30,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.vinyl",
+      "name": "Vinyl",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 24,
+      "intensityKey": "warmth",
+      "description": "Warm, vintage turntable character with band-limited sound.",
+      "params": [
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 10,
+          "default": 5,
+          "step": 0.5,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.lofi",
+      "name": "Lo-fi",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 25,
+      "intensityKey": "bits",
+      "description": "A small old speaker: no top end, and a grain to the sound.",
+      "params": [
+        {
+          "key": "bits",
+          "label": "Bits",
+          "min": 4,
+          "max": 12,
+          "default": 8,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.distorted",
+      "name": "Distorted",
+      "kind": "audio",
+      "category": "Tone",
+      "order": 26,
+      "intensityKey": "drive",
+      "description": "Driven hard and clipped.",
+      "params": [
+        {
+          "key": "drive",
+          "label": "Drive",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.displace",
+      "name": "Displace",
+      "kind": "effect",
+      "category": "Distort",
+      "order": 30,
+      "intensityKey": "amount",
+      "description": "The picture pushed about by a moving ripple: shimmering heat rising off a road, water rolling under glass, rough turbulence, or a clean wave.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "size",
+          "label": "Size",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "style",
+          "label": "Style",
+          "min": 0,
+          "max": 3,
+          "default": 1,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.duotone",
+      "name": "Duotone",
+      "kind": "effect",
+      "category": "Stylize",
+      "order": 30,
+      "intensityKey": "amount",
+      "description": "The picture printed in two colours: one for the shadows and one for the highlights, blended through the tones between.",
+      "params": [
+        {
+          "key": "shadows",
+          "label": "Shadows",
+          "min": 0,
+          "max": 4294967295,
+          "default": 706436863,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "highlights",
+          "label": "Highlights",
+          "min": 0,
+          "max": 4294967295,
+          "default": 4289948671,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 100,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.echo",
+      "name": "Echo",
+      "kind": "audio",
+      "category": "Space",
+      "order": 30,
+      "intensityKey": "decay",
+      "description": "One repeat, fading.",
+      "params": [
+        {
+          "key": "delay",
+          "label": "Delay",
+          "min": 0.05,
+          "max": 1,
+          "default": 0.25,
+          "step": 0.05,
+          "unit": "s",
+          "options": null
+        },
+        {
+          "key": "decay",
+          "label": "Decay",
+          "min": 0.1,
+          "max": 0.9,
+          "default": 0.4,
+          "step": 0.05,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.teal-orange",
+      "name": "Teal & Orange",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 30,
+      "intensityKey": "amount",
+      "description": "Teal in the shadows, orange in the highlights, skin held as skin, a film curve over it. The blockbuster grade, and the most requested look there is.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "min": 0,
+          "max": 100,
+          "default": 25,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "skin",
+          "label": "Protect skin",
+          "min": 0,
+          "max": 100,
+          "default": 80,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.warm",
+      "name": "Warm",
+      "kind": "filter",
+      "category": "Color",
+      "order": 30,
+      "intensityKey": "temperature",
+      "description": "Shifts the picture towards candlelight.",
+      "params": [
+        {
+          "key": "temperature",
+          "label": "Temperature",
+          "min": 3000,
+          "max": 6000,
+          "default": 4600,
+          "step": 50,
+          "unit": "K",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.cool",
+      "name": "Cool",
+      "kind": "filter",
+      "category": "Color",
+      "order": 31,
+      "intensityKey": "temperature",
+      "description": "Shifts the picture towards daylight shade.",
+      "params": [
+        {
+          "key": "temperature",
+          "label": "Temperature",
+          "min": 7000,
+          "max": 11000,
+          "default": 8500,
+          "step": 50,
+          "unit": "K",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.moody",
+      "name": "Moody",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 31,
+      "intensityKey": "depth",
+      "description": "Blacks crushed by a film toe, colour drained, bronze through the middle, cool in the shadows, the corners closing in.",
+      "params": [
+        {
+          "key": "depth",
+          "label": "Depth",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.room",
+      "name": "Room",
+      "kind": "audio",
+      "category": "Space",
+      "order": 31,
+      "intensityKey": "size",
+      "description": "The early reflections of a room.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Size",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.cool-blue",
+      "name": "Cool Blue",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 32,
+      "intensityKey": "chill",
+      "description": "Blue in the shadows and midtones, highlights and skin left neutral, contrast up. Cities at dusk.",
+      "params": [
+        {
+          "key": "chill",
+          "label": "Chill",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "min": 0,
+          "max": 100,
+          "default": 30,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.hall",
+      "name": "Hall",
+      "kind": "audio",
+      "category": "Space",
+      "order": 32,
+      "intensityKey": "size",
+      "description": "A concert hall: long, even reflections.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Size",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.vibrance",
+      "name": "Vibrance",
+      "kind": "filter",
+      "category": "Color",
+      "order": 32,
+      "intensityKey": "amount",
+      "description": "Richer colour where it is muted, without blowing out what is already strong.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0.1,
+          "max": 2,
+          "default": 0.7,
+          "step": 0.05,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.contrast-pop",
+      "name": "Contrast Pop",
+      "kind": "filter",
+      "category": "Color",
+      "order": 33,
+      "intensityKey": "contrast",
+      "description": "Deeper shadows, brighter highlights.",
+      "params": [
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "min": 1,
+          "max": 2,
+          "default": 1.25,
+          "step": 0.05,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.night",
+      "name": "Night",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 33,
+      "intensityKey": "lift",
+      "description": "Low light opened up: shadows lifted with the noise softened before it rises, whites held, the blue of the night kept.",
+      "params": [
+        {
+          "key": "lift",
+          "label": "Lift",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "clarity",
+          "label": "Clarity",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.plate",
+      "name": "Plate",
+      "kind": "audio",
+      "category": "Space",
+      "order": 33,
+      "intensityKey": "size",
+      "description": "A studio plate: dense, bright and short.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Size",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.cathedral",
+      "name": "Cathedral",
+      "kind": "audio",
+      "category": "Space",
+      "order": 34,
+      "intensityKey": "size",
+      "description": "Stone and height: reflections that take a while to arrive.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Size",
+          "min": 0,
+          "max": 100,
+          "default": 55,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.film",
+      "name": "Film",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 34,
+      "intensityKey": "grain",
+      "description": "A film curve with a real toe and shoulder, warm halation around the lights, and grain that moves. Print stock, not a filter.",
+      "params": [
+        {
+          "key": "grain",
+          "label": "Grain",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.underwater",
+      "name": "Underwater",
+      "kind": "audio",
+      "category": "Space",
+      "order": 34,
+      "intensityKey": "depth",
+      "description": "Submerged beneath the surface with heavy low-pass filtering.",
+      "params": [
+        {
+          "key": "depth",
+          "label": "Depth",
+          "min": 1,
+          "max": 10,
+          "default": 5,
+          "step": 0.5,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.stadium",
+      "name": "Stadium",
+      "kind": "audio",
+      "category": "Space",
+      "order": 35,
+      "intensityKey": "size",
+      "description": "Vast stadium echoes and reverberations across a massive arena.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Size",
+          "min": 1,
+          "max": 10,
+          "default": 6,
+          "step": 0.5,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.window-seat",
+      "name": "Window Seat",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 35,
+      "intensityKey": "haze",
+      "description": "Soft cinema: blacks lifted, the light blooming warm, shadows a touch cool, skin kept. The look of a story told in a window seat.",
+      "params": [
+        {
+          "key": "haze",
+          "label": "Haze",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.indie",
+      "name": "Indie",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 36,
+      "intensityKey": "amount",
+      "description": "Muted and green-teal through the midtones, a gentle film curve, warmth only where a face is. The quiet grade of an indie film.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.after-hours",
+      "name": "After Hours",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 37,
+      "intensityKey": "depth",
+      "description": "Deep blacks, a cool cast over everything but the lamps, colour low, a little grain. Late-night desk and monologue footage.",
+      "params": [
+        {
+          "key": "depth",
+          "label": "Depth",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "grain",
+          "label": "Grain",
+          "min": 0,
+          "max": 100,
+          "default": 25,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.wet-street",
+      "name": "Wet Street",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 38,
+      "intensityKey": "haze",
+      "description": "Cool, hazy and drained, with the wet reflections lifted and blooming. Street-level walks at the end of the day.",
+      "params": [
+        {
+          "key": "haze",
+          "label": "Haze",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "chill",
+          "label": "Chill",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.loudness",
+      "name": "Normalize Loudness",
+      "kind": "audio",
+      "category": "Clean",
+      "order": 40,
+      "intensityKey": "target",
+      "description": "Brings the whole clip to one loudness, the way broadcast and the platforms expect.",
+      "params": [
+        {
+          "key": "target",
+          "label": "Target",
+          "min": -30,
+          "max": -12,
+          "default": -23,
+          "step": 1,
+          "unit": "dB",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.vignette",
+      "name": "Vignette",
+      "kind": "effect",
+      "category": "Stylize",
+      "order": 40,
+      "intensityKey": "strength",
+      "description": "Darkened corners that draw the eye to the middle.",
+      "params": [
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 10,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.vintage",
+      "name": "Vintage",
+      "kind": "filter",
+      "category": "Retro",
+      "order": 40,
+      "intensityKey": "age",
+      "description": "A seventies print: matte blacks and whites, colour faded, greens gone to yellow, a soft vignette.",
+      "params": [
+        {
+          "key": "age",
+          "label": "Age",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "tint",
+          "label": "Tint",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.film-grain",
+      "name": "Film Grain",
+      "kind": "effect",
+      "category": "Stylize",
+      "order": 41,
+      "intensityKey": "amount",
+      "description": "Dancing grain, the texture of film stock.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 2,
+          "max": 40,
+          "default": 12,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.instant-print",
+      "name": "Instant Print",
+      "kind": "filter",
+      "category": "Retro",
+      "order": 41,
+      "intensityKey": "fade",
+      "description": "The instant print: a cream matte, warm highlights, cyan creeping into the shadows, a little softness in the corners.",
+      "params": [
+        {
+          "key": "fade",
+          "label": "Fade",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "warmth",
+          "label": "Warmth",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.denoise",
+      "name": "Noise Reduction",
+      "kind": "audio",
+      "category": "Clean",
+      "order": 41,
+      "intensityKey": "strength",
+      "description": "Takes the hum and hiss out from under the voice.",
+      "params": [
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.bronze",
+      "name": "Bronze",
+      "kind": "filter",
+      "category": "Retro",
+      "order": 42,
+      "intensityKey": "tone",
+      "description": "Sepia that keeps its contrast and its highlights, so it reads as old film rather than a brown wash.",
+      "params": [
+        {
+          "key": "tone",
+          "label": "Tone",
+          "min": 0,
+          "max": 100,
+          "default": 80,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "min": 0,
+          "max": 100,
+          "default": 30,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.enhance-voice",
+      "name": "Enhance Voice",
+      "kind": "audio",
+      "category": "Clean",
+      "order": 42,
+      "intensityKey": "amount",
+      "description": "Clears the room out of a recording: rumble, hiss, sibilance and uneven level.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": false
+    },
+    {
+      "id": "concat.glow",
+      "name": "Glow",
+      "kind": "effect",
+      "category": "Stylize",
+      "order": 42,
+      "intensityKey": "amount",
+      "description": "A soft bloom around the bright parts of the picture.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 10,
+          "max": 100,
+          "default": 45,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.mono",
+      "name": "Mono",
+      "kind": "filter",
+      "category": "Retro",
+      "order": 43,
+      "intensityKey": "contrast",
+      "description": "Black and white through a coloured filter: red darkens skies and lightens skin, green does the reverse. A little grain if you want it.",
+      "params": [
+        {
+          "key": "colour",
+          "label": "Colour filter",
+          "min": -100,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "contrast",
+          "label": "Contrast",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "grain",
+          "label": "Grain",
+          "min": 0,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.posterize",
+      "name": "Posterize",
+      "kind": "effect",
+      "category": "Stylize",
+      "order": 43,
+      "intensityKey": "levels",
+      "description": "Flat bands of colour, like a screen print.",
+      "params": [
+        {
+          "key": "levels",
+          "label": "Levels",
+          "min": 2,
+          "max": 8,
+          "default": 4,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.vhs",
+      "name": "VHS",
+      "kind": "filter",
+      "category": "Retro",
+      "order": 44,
+      "intensityKey": "bleed",
+      "description": "Colour bleeding sideways, scan lines, softness, tape noise and too much saturation, with the slight vertical smear of a worn head.",
+      "params": [
+        {
+          "key": "bleed",
+          "label": "Bleed",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "lines",
+          "label": "Lines",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.point-and-shoot",
+      "name": "Point and Shoot",
+      "kind": "filter",
+      "category": "Retro",
+      "order": 45,
+      "intensityKey": "flash",
+      "description": "The 2000s point-and-shoot: hard flash, whites blown, colour up, a cool cyan cast, over-sharpened with the sensor's noise.",
+      "params": [
+        {
+          "key": "flash",
+          "label": "Flash",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "noise",
+          "label": "Noise",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.falling-dust",
+      "name": "Falling Dust",
+      "kind": "filter",
+      "category": "Retro",
+      "order": 46,
+      "intensityKey": "dust",
+      "description": "A warm fade with dust drifting down through it and a light leak in one corner. The CPU shows the fade and a whisper of noise.",
+      "params": [
+        {
+          "key": "dust",
+          "label": "Dust",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "leak",
+          "label": "Light leak",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.noir",
+      "name": "Noir",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 50,
+      "intensityKey": null,
+      "description": "Desaturated and heavy, with a cold cast into the shadows and the corners dimmed.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.pink-fuzz",
+      "name": "Pink Fuzz",
+      "kind": "filter",
+      "category": "Stylised",
+      "order": 50,
+      "intensityKey": "haze",
+      "description": "Low contrast, pink and lavender in the light, and a soft bloom over it all. The dreamy one.",
+      "params": [
+        {
+          "key": "haze",
+          "label": "Haze",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "blush",
+          "label": "Blush",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.pixelate",
+      "name": "Pixelate",
+      "kind": "effect",
+      "category": "Distort",
+      "order": 50,
+      "intensityKey": "size",
+      "description": "Big square pixels.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Size",
+          "min": 2,
+          "max": 64,
+          "default": 16,
+          "step": 1,
+          "unit": "px",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.bleach-bypass",
+      "name": "Bleach Bypass",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 51,
+      "intensityKey": null,
+      "description": "The silver-retention film process: colour washed out, contrast pushed hard.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.neon",
+      "name": "Neon",
+      "kind": "filter",
+      "category": "Stylised",
+      "order": 51,
+      "intensityKey": "glow",
+      "description": "Magenta in the shadows, cyan in the highlights, hard contrast, colour turned up, and the lights themselves blooming. Night streets and signage.",
+      "params": [
+        {
+          "key": "glow",
+          "label": "Glow",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "punch",
+          "label": "Punch",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.city-lights",
+      "name": "City Lights",
+      "kind": "filter",
+      "category": "Stylised",
+      "order": 52,
+      "intensityKey": "lights",
+      "description": "Night city: the lights and signs made vivid and blooming, blacks kept deep and cool, faces left clean. Made for the strip.",
+      "params": [
+        {
+          "key": "lights",
+          "label": "Lights",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "depth",
+          "label": "Depth",
+          "min": 0,
+          "max": 100,
+          "default": 40,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.cyberpunk",
+      "name": "Cyberpunk",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 52,
+      "intensityKey": null,
+      "description": "Magenta into the shadows, cyan into the light, pushed hard and neon-bright.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.fisheye",
+      "name": "Fisheye",
+      "kind": "effect",
+      "category": "Distort",
+      "order": 52,
+      "intensityKey": "strength",
+      "description": "The bulge of a very wide lens.",
+      "params": [
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 5,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.mint-haze",
+      "name": "Mint Haze",
+      "kind": "filter",
+      "category": "Stylised",
+      "order": 53,
+      "intensityKey": "amount",
+      "description": "Soft green through the midtones and whites, colour muted, a light matte. The trend look, gentle enough for a face.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.sci-fi",
+      "name": "Sci-Fi",
+      "kind": "filter",
+      "category": "Cinematic",
+      "order": 53,
+      "intensityKey": null,
+      "description": "A cool, sterile steel-and-teal grade, saturation held back.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.chromatic-aberration",
+      "name": "Chromatic Aberration",
+      "kind": "effect",
+      "category": "Distort",
+      "order": 54,
+      "intensityKey": "shift",
+      "description": "Red and blue pulled apart towards the edges, the colour fringing of a cheap lens.",
+      "params": [
+        {
+          "key": "shift",
+          "label": "Shift",
+          "min": 1,
+          "max": 24,
+          "default": 4,
+          "step": 1,
+          "unit": "px",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.delicious",
+      "name": "Delicious",
+      "kind": "filter",
+      "category": "Food",
+      "order": 54,
+      "intensityKey": null,
+      "description": "Warm and saturated, the appetising push every food shot wants.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.spooky",
+      "name": "Spooky",
+      "kind": "filter",
+      "category": "Stylised",
+      "order": 54,
+      "intensityKey": "dread",
+      "description": "Drained colour, a green-cyan cast, a hard toe, and a heavy vignette. For the season.",
+      "params": [
+        {
+          "key": "dread",
+          "label": "Dread",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.natural",
+      "name": "Natural",
+      "kind": "filter",
+      "category": "Portrait",
+      "order": 55,
+      "intensityKey": null,
+      "description": "A gentle, true-to-life lift: barely-there warmth, skin left alone.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.retro-cartoon",
+      "name": "Retro Cartoon",
+      "kind": "filter",
+      "category": "Stylised",
+      "order": 55,
+      "intensityKey": "ink",
+      "description": "Flat bands of colour with inked edges, like a printed comic.",
+      "params": [
+        {
+          "key": "levels",
+          "label": "Levels",
+          "min": 2,
+          "max": 8,
+          "default": 5,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "ink",
+          "label": "Ink",
+          "min": 0,
+          "max": 100,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.rosy",
+      "name": "Rosy",
+      "kind": "filter",
+      "category": "Portrait",
+      "order": 56,
+      "intensityKey": null,
+      "description": "A soft pink lift into the highlights, flattering and warm.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.landscape-pop",
+      "name": "Vivid Landscape",
+      "kind": "filter",
+      "category": "Scenery",
+      "order": 57,
+      "intensityKey": null,
+      "description": "Greens and blues pushed richer, the punch a travel shot wants.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.autumn",
+      "name": "Autumn",
+      "kind": "filter",
+      "category": "Scenery",
+      "order": 58,
+      "intensityKey": null,
+      "description": "Greens pulled toward amber, the picture dipped in fall light.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.chroma-key",
+      "name": "Chroma Key",
+      "kind": "effect",
+      "category": "Cutout",
+      "order": 58,
+      "intensityKey": "strength",
+      "description": "Keys out a green or blue screen - found by itself, or the colour picked off the picture - even where it is unevenly lit, cleaning its colour off the edges and the spill off the subject. For a black background, use Remove Black.",
+      "params": [
+        {
+          "key": "color",
+          "label": "Key colour",
+          "min": 0,
+          "max": 4294967295,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        },
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 50,
+          "max": 200,
+          "default": 100,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "shadows",
+          "label": "Shadows",
+          "min": 0,
+          "max": 90,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "balance",
+          "label": "Balance",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "clip_black",
+          "label": "Clip black",
+          "min": 0,
+          "max": 50,
+          "default": 10,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "clip_white",
+          "label": "Clip white",
+          "min": 50,
+          "max": 100,
+          "default": 85,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "grow",
+          "label": "Shrink / grow",
+          "min": -10,
+          "max": 10,
+          "default": 0,
+          "step": 0.5,
+          "unit": "px",
+          "options": null
+        },
+        {
+          "key": "feather",
+          "label": "Edge softness",
+          "min": 0,
+          "max": 8,
+          "default": 0,
+          "step": 0.5,
+          "unit": "px",
+          "options": null
+        },
+        {
+          "key": "spill",
+          "label": "Spill",
+          "min": 0,
+          "max": 100,
+          "default": 100,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "restore",
+          "label": "Keep brightness",
+          "min": 0,
+          "max": 100,
+          "default": 100,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "view",
+          "label": "View",
+          "min": 0,
+          "max": 2,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.luma-key",
+      "name": "Luma Key",
+      "kind": "effect",
+      "category": "Cutout",
+      "order": 59,
+      "intensityKey": "threshold",
+      "description": "Keys out the dark of the picture - fire, smoke or sparks shot on black - or, inverted, the light.",
+      "params": [
+        {
+          "key": "threshold",
+          "label": "Threshold",
+          "min": 0,
+          "max": 100,
+          "default": 10,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "softness",
+          "label": "Softness",
+          "min": 0,
+          "max": 50,
+          "default": 10,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "invert",
+          "label": "Invert",
+          "min": 0,
+          "max": 1,
+          "default": 0,
+          "step": 1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.winter-cool",
+      "name": "Winter Cool",
+      "kind": "filter",
+      "category": "Scenery",
+      "order": 59,
+      "intensityKey": null,
+      "description": "Desaturated and blue, the blacks lifted to a matte wintry haze.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.remove-black",
+      "name": "Remove Black",
+      "kind": "effect",
+      "category": "Cutout",
+      "order": 60,
+      "intensityKey": "strength",
+      "description": "Takes out a black background - fire, sparks, smoke, light leaks or a logo shot on black - keeping its glow as see-through light, with no dark fringe, over whatever is beneath and in an export with transparency.",
+      "params": [
+        {
+          "key": "threshold",
+          "label": "Black level",
+          "min": 0,
+          "max": 50,
+          "default": 4,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "strength",
+          "label": "Strength",
+          "min": 50,
+          "max": 400,
+          "default": 100,
+          "step": 5,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.tropical",
+      "name": "Tropical",
+      "kind": "filter",
+      "category": "Scenery",
+      "order": 60,
+      "intensityKey": null,
+      "description": "Saturated and bright, the water pushed teal.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.classic-chrome",
+      "name": "Classic Chrome",
+      "kind": "filter",
+      "category": "Film",
+      "order": 61,
+      "intensityKey": null,
+      "description": "Muted highlights and deep, open shadows: the restrained look of a classic colour negative.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.super-8",
+      "name": "Super 8",
+      "kind": "filter",
+      "category": "Film",
+      "order": 62,
+      "intensityKey": null,
+      "description": "Faded, warm and grainy: an old home movie run through a projector.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.retro-70s",
+      "name": "Retro 70s",
+      "kind": "filter",
+      "category": "Film",
+      "order": 63,
+      "intensityKey": null,
+      "description": "A heavy warm fade with a yellowed, sun-bleached cast.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.high-contrast-mono",
+      "name": "High-Contrast Mono",
+      "kind": "filter",
+      "category": "Black & White",
+      "order": 64,
+      "intensityKey": null,
+      "description": "Black and white pushed hard: deep blacks, bright whites, nothing in between.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.silver",
+      "name": "Silver",
+      "kind": "filter",
+      "category": "Black & White",
+      "order": 65,
+      "intensityKey": null,
+      "description": "A cool, soft black and white with the shadows lifted, like a silver print.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.dreamy",
+      "name": "Dreamy",
+      "kind": "filter",
+      "category": "Vibe",
+      "order": 66,
+      "intensityKey": null,
+      "description": "A soft, hazy bloom over lifted pastel blacks.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.vaporwave",
+      "name": "Vaporwave",
+      "kind": "filter",
+      "category": "Vibe",
+      "order": 67,
+      "intensityKey": null,
+      "description": "Magenta and cyan pushed hard, a saturated retro-synth cast.",
+      "params": [],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.bloom-pulse",
+      "name": "Bloom Pulse",
+      "kind": "effect",
+      "category": "Light",
+      "order": 72,
+      "intensityKey": "amount",
+      "description": "A soft bloom over the highlights that breathes in and out.",
+      "params": [
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 50,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "speed",
+          "label": "Speed",
+          "min": 0.5,
+          "max": 5,
+          "default": 2,
+          "step": 0.1,
+          "unit": "",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.halftone",
+      "name": "Halftone",
+      "kind": "effect",
+      "category": "Retro",
+      "order": 76,
+      "intensityKey": "size",
+      "description": "The picture reduced to a grid of black and white dots.",
+      "params": [
+        {
+          "key": "size",
+          "label": "Dot size",
+          "min": 4,
+          "max": 40,
+          "default": 6,
+          "step": 1,
+          "unit": "px",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.halation",
+      "name": "Halation",
+      "kind": "effect",
+      "category": "Film",
+      "order": 150,
+      "intensityKey": "amount",
+      "description": "Bright lights bleed a warm red-orange rim into the picture around them, as they do on film stock.",
+      "params": [
+        {
+          "key": "threshold",
+          "label": "Threshold",
+          "min": 20,
+          "max": 95,
+          "default": 55,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "radius",
+          "label": "Radius",
+          "min": 4,
+          "max": 60,
+          "default": 22,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 45,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "tint",
+          "label": "Tint",
+          "min": -100,
+          "max": 100,
+          "default": 0,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    },
+    {
+      "id": "concat.corona",
+      "name": "Corona",
+      "kind": "effect",
+      "category": "Film",
+      "order": 151,
+      "intensityKey": "amount",
+      "description": "The brightest parts of the picture breathe out a soft, cold blue-white haze that lights up everything around them.",
+      "params": [
+        {
+          "key": "threshold",
+          "label": "Threshold",
+          "min": 20,
+          "max": 95,
+          "default": 60,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "radius",
+          "label": "Radius",
+          "min": 4,
+          "max": 60,
+          "default": 18,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "amount",
+          "label": "Amount",
+          "min": 0,
+          "max": 100,
+          "default": 55,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        },
+        {
+          "key": "cool",
+          "label": "Coolness",
+          "min": 0,
+          "max": 100,
+          "default": 70,
+          "step": 1,
+          "unit": "%",
+          "options": null
+        }
+      ],
+      "hasLut": false,
+      "hasShader": true
+    }
+  ],
+  "textPresets": [
+    {
+      "id": "default",
+      "name": "Title",
+      "language": "Latin",
+      "order": 0,
+      "style": {
+        "content": "New title",
+        "fontFamily": "Hanken Grotesk",
+        "fontWeight": 600,
+        "fontSize": 0.09
+      }
+    },
+    {
+      "id": "concat.poster",
+      "name": "Poster",
+      "language": "Latin",
+      "order": 1,
+      "style": {
+        "content": "POSTER",
+        "fontFamily": "Bebas Neue",
+        "fontWeight": 400,
+        "fontSize": 0.18,
+        "tracking": 0.03
+      }
+    },
+    {
+      "id": "concat.bold-caption",
+      "name": "Bold caption",
+      "language": "Latin",
+      "order": 2,
+      "style": {
+        "content": "Bold caption",
+        "fontFamily": "Montserrat",
+        "fontWeight": 900,
+        "fontSize": 0.07,
+        "strokeWidth": 0.012,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.comic",
+      "name": "Comic",
+      "language": "Latin",
+      "order": 3,
+      "style": {
+        "content": "POW!",
+        "fontFamily": "Bangers",
+        "fontWeight": 400,
+        "fontSize": 0.14,
+        "color": "#ffe14a",
+        "strokeWidth": 0.014,
+        "strokeColor": "#111111",
+        "tracking": 0.02
+      }
+    },
+    {
+      "id": "concat.editorial",
+      "name": "Editorial",
+      "language": "Latin",
+      "order": 4,
+      "style": {
+        "content": "Editorial",
+        "fontFamily": "DM Serif Display",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "italic": true,
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.retro",
+      "name": "Retro",
+      "language": "Latin",
+      "order": 5,
+      "style": {
+        "content": "Retro",
+        "fontFamily": "Pacifico",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "color": "#ff6fb5",
+        "strokeWidth": 0.006,
+        "strokeColor": "#3a0b2a"
+      }
+    },
+    {
+      "id": "concat.tech",
+      "name": "Tech",
+      "language": "Latin",
+      "order": 6,
+      "style": {
+        "content": "Tech",
+        "fontFamily": "Space Grotesk",
+        "fontWeight": 500,
+        "fontSize": 0.08,
+        "tracking": 0.02,
+        "shadow": false,
+        "color": "#9be7ff"
+      }
+    },
+    {
+      "id": "concat.block",
+      "name": "Block",
+      "language": "Latin",
+      "order": 7,
+      "style": {
+        "content": "Block",
+        "fontFamily": "Archivo Black",
+        "fontWeight": 400,
+        "fontSize": 0.07,
+        "color": "#111111",
+        "background": "#ffe14a",
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.marker",
+      "name": "Marker",
+      "language": "Latin",
+      "order": 8,
+      "style": {
+        "content": "Marker",
+        "fontFamily": "Permanent Marker",
+        "fontWeight": 400,
+        "fontSize": 0.09
+      }
+    },
+    {
+      "id": "concat.impact",
+      "name": "Impact",
+      "language": "Latin",
+      "order": 9,
+      "style": {
+        "content": "IMPACT",
+        "fontFamily": "Anton",
+        "fontWeight": 400,
+        "fontSize": 0.15,
+        "strokeWidth": 0.01,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.fashion",
+      "name": "Fashion",
+      "language": "Latin",
+      "order": 10,
+      "style": {
+        "content": "Fashion",
+        "fontFamily": "Abril Fatface",
+        "fontWeight": 400,
+        "fontSize": 0.11,
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.pixel",
+      "name": "Pixel",
+      "language": "Latin",
+      "order": 11,
+      "style": {
+        "content": "Pixel",
+        "fontFamily": "Pixelify Sans",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "color": "#7dff6a"
+      }
+    },
+    {
+      "id": "concat.lower-third",
+      "name": "Lower third",
+      "language": "Latin",
+      "order": 12,
+      "style": {
+        "content": "Name — Title",
+        "fontFamily": "Hanken Grotesk",
+        "fontWeight": 600,
+        "fontSize": 0.05,
+        "color": "#10160a",
+        "background": "#c6f432",
+        "align": "left",
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.western",
+      "name": "Western",
+      "language": "Latin",
+      "order": 13,
+      "style": {
+        "content": "WESTERN",
+        "fontFamily": "Frijole",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "color": "#f2c46d",
+        "strokeWidth": 0.006,
+        "strokeColor": "#3b1f0a"
+      }
+    },
+    {
+      "id": "concat.diner",
+      "name": "Diner",
+      "language": "Latin",
+      "order": 14,
+      "style": {
+        "content": "Diner",
+        "fontFamily": "Lobster",
+        "fontWeight": 400,
+        "fontSize": 0.11,
+        "color": "#ff4d4d",
+        "strokeWidth": 0.006,
+        "strokeColor": "#ffffff"
+      }
+    },
+    {
+      "id": "concat.stencil",
+      "name": "Stencil",
+      "language": "Latin",
+      "order": 15,
+      "style": {
+        "content": "STENCIL",
+        "fontFamily": "Staatliches",
+        "fontWeight": 400,
+        "fontSize": 0.12,
+        "tracking": 0.04
+      }
+    },
+    {
+      "id": "concat.cartoon",
+      "name": "Cartoon",
+      "language": "Latin",
+      "order": 16,
+      "style": {
+        "content": "Cartoon",
+        "fontFamily": "Londrina Solid",
+        "fontWeight": 900,
+        "fontSize": 0.12,
+        "color": "#ff8a3d",
+        "strokeWidth": 0.01,
+        "strokeColor": "#ffffff"
+      }
+    },
+    {
+      "id": "concat.handwritten",
+      "name": "Handwritten",
+      "language": "Latin",
+      "order": 17,
+      "style": {
+        "content": "Handwritten",
+        "fontFamily": "Caveat Brush",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.code",
+      "name": "Code",
+      "language": "Latin",
+      "order": 18,
+      "style": {
+        "content": "code()",
+        "fontFamily": "Google Sans Code",
+        "fontWeight": 400,
+        "fontSize": 0.05,
+        "color": "#e6edf3",
+        "background": "#0d1117e6",
+        "shadow": false,
+        "align": "left"
+      }
+    },
+    {
+      "id": "concat.mission",
+      "name": "Mission",
+      "language": "Latin",
+      "order": 19,
+      "style": {
+        "content": "MISSION",
+        "fontFamily": "Black Ops One",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "color": "#c8d6a0"
+      }
+    },
+    {
+      "id": "concat.clean",
+      "name": "Clean",
+      "language": "Latin",
+      "order": 20,
+      "style": {
+        "content": "Clean",
+        "fontFamily": "Inter",
+        "fontWeight": 600,
+        "fontSize": 0.08,
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.candy",
+      "name": "Candy",
+      "language": "Latin",
+      "order": 21,
+      "style": {
+        "content": "Candy",
+        "fontFamily": "Emilys Candy",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "color": "#ff9ad5",
+        "strokeWidth": 0.006,
+        "strokeColor": "#5a1440"
+      }
+    },
+    {
+      "id": "concat.atomic",
+      "name": "Atomic",
+      "language": "Latin",
+      "order": 22,
+      "style": {
+        "content": "Atomic",
+        "fontFamily": "Atomic Age",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "color": "#7fffd4"
+      }
+    },
+    {
+      "id": "concat.blackletter",
+      "name": "Blackletter",
+      "language": "Latin",
+      "order": 23,
+      "style": {
+        "content": "Headline",
+        "fontFamily": "Germania One",
+        "fontWeight": 400,
+        "fontSize": 0.11
+      }
+    },
+    {
+      "id": "concat.zoo",
+      "name": "Zoo",
+      "language": "Latin",
+      "order": 24,
+      "style": {
+        "content": "ZOO",
+        "fontFamily": "Zen Tokyo Zoo",
+        "fontWeight": 400,
+        "fontSize": 0.12,
+        "color": "#ffd23f",
+        "strokeWidth": 0.006,
+        "strokeColor": "#1a1a1a"
+      }
+    },
+    {
+      "id": "concat.hairline",
+      "name": "Hairline",
+      "language": "Latin",
+      "order": 25,
+      "style": {
+        "content": "HAIRLINE",
+        "fontFamily": "Bungee Hairline",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.scribble",
+      "name": "Scribble",
+      "language": "Latin",
+      "order": 26,
+      "style": {
+        "content": "Scribble",
+        "fontFamily": "Rubik Scribble",
+        "fontWeight": 400,
+        "fontSize": 0.11
+      }
+    },
+    {
+      "id": "concat.mystery",
+      "name": "Mystery",
+      "language": "Latin",
+      "order": 27,
+      "style": {
+        "content": "Mystery",
+        "fontFamily": "Mystery Quest",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "color": "#c9b6ff"
+      }
+    },
+    {
+      "id": "concat.friendly",
+      "name": "Friendly",
+      "language": "Latin",
+      "order": 28,
+      "style": {
+        "content": "Friendly",
+        "fontFamily": "Hammersmith One",
+        "fontWeight": 400,
+        "fontSize": 0.08
+      }
+    },
+    {
+      "id": "concat.notes",
+      "name": "Notes",
+      "language": "Latin",
+      "order": 29,
+      "style": {
+        "content": "Notes",
+        "fontFamily": "Shadows Into Light Two",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "shadow": false
+      }
+    },
+    {
+      "id": "concat.japanese",
+      "name": "Japanese",
+      "language": "Japanese",
+      "order": 30,
+      "style": {
+        "content": "こんにちは",
+        "fontFamily": "Kosugi Maru",
+        "fontWeight": 400,
+        "fontSize": 0.09
+      }
+    },
+    {
+      "id": "concat.hebrew",
+      "name": "Hebrew",
+      "language": "Hebrew",
+      "order": 31,
+      "style": {
+        "content": "שלום",
+        "fontFamily": "Secular One",
+        "fontWeight": 400,
+        "fontSize": 0.1
+      }
+    },
+    {
+      "id": "concat.chinese",
+      "name": "Chinese",
+      "language": "Chinese",
+      "order": 32,
+      "style": {
+        "content": "你好",
+        "fontFamily": "Noto Sans CJK SC",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "strokeWidth": 0.008,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.chinese-traditional",
+      "name": "Chinese (Traditional)",
+      "language": "Chinese",
+      "order": 33,
+      "style": {
+        "content": "歡迎",
+        "fontFamily": "Noto Sans CJK SC",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "color": "#FFE14D",
+        "strokeWidth": 0.008,
+        "strokeColor": "#1A1A1A"
+      }
+    },
+    {
+      "id": "concat.korean",
+      "name": "Korean",
+      "language": "Korean",
+      "order": 34,
+      "style": {
+        "content": "안녕하세요",
+        "fontFamily": "Noto Sans CJK SC",
+        "fontWeight": 400,
+        "fontSize": 0.08,
+        "strokeWidth": 0.007,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.arabic",
+      "name": "Arabic",
+      "language": "Arabic",
+      "order": 40,
+      "style": {
+        "content": "مرحبا",
+        "fontFamily": "Noto Sans Arabic UI",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "strokeWidth": 0.008,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.persian",
+      "name": "Persian",
+      "language": "Persian",
+      "order": 41,
+      "style": {
+        "content": "سلام",
+        "fontFamily": "Noto Sans Arabic UI",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "color": "#FFE14D",
+        "strokeWidth": 0.008,
+        "strokeColor": "#1A1A1A"
+      }
+    },
+    {
+      "id": "concat.urdu",
+      "name": "Urdu",
+      "language": "Urdu",
+      "order": 42,
+      "style": {
+        "content": "خوش آمدید",
+        "fontFamily": "Noto Sans Arabic UI",
+        "fontWeight": 400,
+        "fontSize": 0.09,
+        "strokeWidth": 0.008,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.hindi",
+      "name": "Hindi",
+      "language": "Hindi",
+      "order": 50,
+      "style": {
+        "content": "नमस्ते",
+        "fontFamily": "Noto Sans Devanagari",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "strokeWidth": 0.008,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.bengali",
+      "name": "Bengali",
+      "language": "Bengali",
+      "order": 51,
+      "style": {
+        "content": "স্বাগতম",
+        "fontFamily": "Noto Sans Bengali",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "strokeWidth": 0.008,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.thai",
+      "name": "Thai",
+      "language": "Thai",
+      "order": 52,
+      "style": {
+        "content": "สวัสดี",
+        "fontFamily": "Noto Sans Thai",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "strokeWidth": 0.008,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.vietnamese",
+      "name": "Vietnamese",
+      "language": "Vietnamese",
+      "order": 60,
+      "style": {
+        "content": "Xin chào",
+        "fontFamily": "Montserrat",
+        "fontWeight": 900,
+        "fontSize": 0.09,
+        "strokeWidth": 0.01,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.russian",
+      "name": "Russian",
+      "language": "Cyrillic",
+      "order": 61,
+      "style": {
+        "content": "Привет",
+        "fontFamily": "Montserrat",
+        "fontWeight": 800,
+        "fontSize": 0.09,
+        "strokeWidth": 0.01,
+        "strokeColor": "#000000"
+      }
+    },
+    {
+      "id": "concat.ukrainian",
+      "name": "Ukrainian",
+      "language": "Cyrillic",
+      "order": 62,
+      "style": {
+        "content": "Привіт",
+        "fontFamily": "Lobster",
+        "fontWeight": 400,
+        "fontSize": 0.1,
+        "color": "#FFD500",
+        "strokeWidth": 0.008,
+        "strokeColor": "#0057B7"
+      }
+    },
+    {
+      "id": "concat.greek",
+      "name": "Greek",
+      "language": "Greek",
+      "order": 63,
+      "style": {
+        "content": "Γειά σου",
+        "fontFamily": "Inter",
+        "fontWeight": 700,
+        "fontSize": 0.09,
+        "strokeWidth": 0.008,
+        "strokeColor": "#000000"
+      }
+    }
+  ]
+}

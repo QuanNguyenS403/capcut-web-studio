@@ -1,0 +1,23 @@
+services:
+  capcut-studio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: capcut-web-studio
+    restart: unless-stopped
+    ports:
+      - "${PORT:-4177}:4177"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "4177"
+      DATA_DIR: "/app/data"
+      ALLOWED_ORIGIN: "${ALLOWED_ORIGIN:-*}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-512}"
+      MAX_CONCURRENT_EXPORTS: "${MAX_CONCURRENT_EXPORTS:-2}"
+      MAX_QUEUED_EXPORTS: "${MAX_QUEUED_EXPORTS:-4}"
+      EXPORT_TTL_HOURS: "${EXPORT_TTL_HOURS:-24}"
+    volumes:
+      - capcut_data:/app/data
+
+volumes:
+  capcut_data:

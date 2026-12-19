@@ -1,0 +1,378 @@
+import { describe, it, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { createCapCutServer, safeResolve, convertCapCutDraftToProject, validateWorkspaceId, sanitizeTtsText } from './server.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const TEST_SANDBOX_ROOT = path.resolve(__dirname, '..', '.test-tmp')
+
+describe('CapCut Local Sandbox Server', () => {
+  let tmpDir
+  let instance
+  let baseUrl
+
+  before(async () => {
+    fs.mkdirSync(TEST_SANDBOX_ROOT, { recursive: true })
+    tmpDir = fs.mkdtempSync(path.join(TEST_SANDBOX_ROOT, 'server-'))
+    instance = createCapCutServer({ dataDir: tmpDir })
+    await new Promise((resolve) => instance.server.listen(0, '127.0.0.1', resolve))
+    const addr = instance.server.address()
+    baseUrl = `http://127.0.0.1:${addr.port}`
+  })
+
+  after(async () => {
+    await new Promise((resolve) => instance.server.close(resolve))
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+    try {
+      if (fs.existsSync(TEST_SANDBOX_ROOT) && fs.readdirSync(TEST_SANDBOX_ROOT).length === 0) {
+        fs.rmdirSync(TEST_SANDBOX_ROOT)
+      }
+    } catch {}
+  })
+
+  it('blocks path traversal in safeResolve and validates workspaceId & TTS text', () => {
+    assert.throws(() => safeResolve(tmpDir, '..'))
+    assert.throws(() => safeResolve(tmpDir, '.'))
+    const safe = safeResolve(tmpDir, '../../Windows/System32/evil.exe')
+    assert.ok(safe.startsWith(tmpDir))
+    assert.equal(path.dirname(safe), tmpDir)
+
+    assert.equal(validateWorkspaceId('user_ws-12345678'), 'user_ws-12345678')
+    assert.throws(() => validateWorkspaceId('../evil'))
+    assert.throws(() => validateWorkspaceId('short'))
+
+    assert.equal(sanitizeTtsText('  Hello\x00   CapCut!\n '), 'Hello CapCut!')
+    assert.throws(() => sanitizeTtsText('   '))
+  })
+
+  it('returns health with proUnlocked=true, sandboxed=true, and security headers', async () => {
+    const res = await fetch(`${baseUrl}/api/health`)
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(res.headers.get('x-frame-options'), 'SAMEORIGIN')
+    assert.equal(res.headers.get('referrer-policy'), 'strict-origin-when-cross-origin')
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+
+    const json = await res.json()
+    assert.equal(json.ok, true)
+    assert.equal(json.sandboxed, true)
+    assert.equal(json.offlineMode, true)
+    assert.equal(json.proUnlocked, true)
+    assert.equal(json.dataDir, tmpDir)
+    assert.equal(json.ffmpegThreads, 4)
+    assert.equal(json.ffmpegPreset, 'fast')
+  })
+
+  it('defaults FFMPEG_THREADS=2 and preset=veryfast when maxConcurrentExports <= 1', async () => {
+    const renderTmp = fs.mkdtempSync(path.join(TEST_SANDBOX_ROOT, 'render-free-'))
+    const renderSrv = createCapCutServer({ dataDir: renderTmp, maxConcurrentExports: 1, maxQueuedExports: 3 })
+    await new Promise((r) => renderSrv.server.listen(0, '127.0.0.1', r))
+    const renderUrl = `http://127.0.0.1:${renderSrv.server.address().port}`
+    try {
+      const res = await fetch(`${renderUrl}/api/health`)
+      assert.equal(res.status, 200)
+      const json = await res.json()
+      assert.equal(json.ffmpegThreads, 2)
+      assert.equal(json.ffmpegPreset, 'veryfast')
+    } finally {
+      await new Promise((r) => renderSrv.server.close(r))
+      fs.rmSync(renderTmp, { recursive: true, force: true })
+    }
+  })
+
+  it('creates, fetches, updates, and deletes projects in local JSON DB', async () => {
+    const createRes = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Test CapCut Reel', aspectRatio: '9:16', width: 1080, height: 1920, tracks: [] }),
+    })
+    assert.equal(createRes.status, 200)
+    const { project } = await createRes.json()
+    assert.ok(project.id)
+
+    const listRes = await fetch(`${baseUrl}/api/projects`)
+    const listJson = await listRes.json()
+    assert.equal(listJson.projects.length, 1)
+    assert.equal(listJson.projects[0].name, 'Test CapCut Reel')
+
+    const delRes = await fetch(`${baseUrl}/api/projects/${project.id}`, { method: 'DELETE' })
+    assert.equal(delRes.status, 200)
+    const afterList = await (await fetch(`${baseUrl}/api/projects`)).json()
+    assert.equal(afterList.projects.length, 0)
+  })
+
+  it('isolates projects, media, and exports across concurrent X-Workspace-Id sessions', async () => {
+    const wsA = 'workspace-alpha-001'
+    const wsB = 'workspace-beta-002'
+
+    // Reject invalid workspace IDs
+    const badRes = await fetch(`${baseUrl}/api/projects`, {
+      headers: { 'X-Workspace-Id': '../bad' },
+    })
+    assert.equal(badRes.status, 400)
+
+    // Create project in workspace A
+    const createA = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': wsA },
+      body: JSON.stringify({ id: 'proj-shared-id', name: 'Alpha Private Project', tracks: [] }),
+    })
+    assert.equal(createA.status, 200)
+
+    // Workspace B sees zero projects and cannot fetch Alpha's project
+    const listB = await (await fetch(`${baseUrl}/api/projects`, { headers: { 'X-Workspace-Id': wsB } })).json()
+    assert.equal(listB.projects.length, 0)
+    const getAFromB = await fetch(`${baseUrl}/api/projects/proj-shared-id`, { headers: { 'X-Workspace-Id': wsB } })
+    assert.equal(getAFromB.status, 404)
+
+    // Upload media in workspace A -> returned URL contains ?ws=wsA
+    const upA = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: { 'X-Workspace-Id': wsA, 'X-Filename': 'alpha.bin', 'X-Mime-Type': 'application/octet-stream' },
+      body: Buffer.from('ALPHA_DATA'),
+    })
+    assert.equal(upA.status, 200)
+    const { media: mediaA } = await upA.json()
+    assert.ok(mediaA.url.includes(`ws=${wsA}`))
+
+    // Browser-style fetch using ?ws=wsA works
+    const fetchWithQuery = await fetch(`${baseUrl}${mediaA.url}`)
+    assert.equal(fetchWithQuery.status, 200)
+    assert.equal(await fetchWithQuery.text(), 'ALPHA_DATA')
+
+    // Workspace B trying to access Alpha's media via header is blocked (403 on mismatch, 404 without query)
+    const crossMismatch = await fetch(`${baseUrl}${mediaA.url}`, { headers: { 'X-Workspace-Id': wsB } })
+    assert.equal(crossMismatch.status, 403)
+    const crossDirect = await fetch(`${baseUrl}/api/media/${mediaA.storedName}`, { headers: { 'X-Workspace-Id': wsB } })
+    assert.equal(crossDirect.status, 404)
+
+    // Workspace B deleting Alpha's project leaves Alpha intact
+    await fetch(`${baseUrl}/api/projects/proj-shared-id`, {
+      method: 'DELETE',
+      headers: { 'X-Workspace-Id': wsB },
+    })
+    const verifyA = await fetch(`${baseUrl}/api/projects/proj-shared-id`, { headers: { 'X-Workspace-Id': wsA } })
+    assert.equal(verifyA.status, 200)
+  })
+
+  it('generates local TTS WAV audio inside workspace media and rejects empty text', async () => {
+    const wsTts = 'workspace-tts-0001'
+    const bad = await fetch(`${baseUrl}/api/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': wsTts },
+      body: JSON.stringify({ text: '   ' }),
+    })
+    assert.equal(bad.status, 400)
+
+    const ok = await fetch(`${baseUrl}/api/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': wsTts },
+      body: JSON.stringify({ text: 'Hello CapCut Studio!', rate: 0 }),
+    })
+    assert.equal(ok.status, 200)
+    const body = await ok.json()
+    assert.ok(body.url.includes('/api/media/tts-'))
+    assert.ok(body.duration > 0.2)
+    assert.equal(body.waveform.length, 48)
+
+    const wavRes = await fetch(`${baseUrl}${body.url}`)
+    assert.equal(wavRes.status, 200)
+    const wavBytes = Buffer.from(await wavRes.arrayBuffer())
+    assert.equal(wavBytes.toString('ascii', 0, 4), 'RIFF')
+    assert.equal(wavBytes.toString('ascii', 8, 12), 'WAVE')
+  })
+
+  it('uploads and streams media with Range 206 support', async () => {
+    const payload = Buffer.from('0123456789abcdef')
+    const upRes = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: { 'X-Filename': 'sample.mp4', 'X-Mime-Type': 'video/mp4' },
+      body: payload,
+    })
+    assert.equal(upRes.status, 200)
+    const { media } = await upRes.json()
+    assert.equal(media.size, 16)
+
+    const rangeRes = await fetch(`${baseUrl}${media.url}`, { headers: { Range: 'bytes=4-9' } })
+    assert.equal(rangeRes.status, 206)
+    const slice = await rangeRes.text()
+    assert.equal(slice, '456789')
+  })
+
+  it('imports official CapCut draft_content.json format cleanly', async () => {
+    const draft = {
+      fps: 60,
+      canvas_config: { width: 1080, height: 1920 },
+      materials: {
+        videos: [{ id: 'v1', material_name: 'intro.mp4' }],
+        texts: [{ id: 't1', content: JSON.stringify({ text: 'Xin chào CapCut' }) }],
+      },
+      tracks: [
+        {
+          id: 'tr-v',
+          type: 'video',
+          segments: [{ id: 's1', material_id: 'v1', target_timerange: { start: 0, duration: 4000000 }, speed: 1.5 }],
+        },
+        {
+          id: 'tr-t',
+          type: 'text',
+          segments: [{ id: 's2', material_id: 't1', target_timerange: { start: 500000, duration: 2000000 } }],
+        },
+      ],
+    }
+    const proj = convertCapCutDraftToProject(draft, 'Draft Import Test')
+    assert.equal(proj.fps, 60)
+    assert.equal(proj.aspectRatio, '9:16')
+    assert.equal(proj.tracks.length, 2)
+    assert.equal(proj.tracks[0].clips[0].speed, 1.5)
+    assert.equal(proj.tracks[1].clips[0].textContent, 'Xin chào CapCut')
+
+    const res = await fetch(`${baseUrl}/api/import/capcut-draft`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Draft API', draft }),
+    })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.project.importedFromCapCut, true)
+  })
+
+  it('cleans up expired exports via TTL sweep and enforces concurrent export queue limits', async () => {
+    const wsTtl = 'workspace-ttl-0001'
+    const wsExpDir = path.join(tmpDir, 'workspaces', wsTtl, 'exports')
+    fs.mkdirSync(wsExpDir, { recursive: true })
+    const oldFile = path.join(wsExpDir, 'expired-export.mp4')
+    fs.writeFileSync(oldFile, Buffer.from('OLD'))
+    const oldTime = new Date(Date.now() - 48 * 3600 * 1000)
+    fs.utimesSync(oldFile, oldTime, oldTime)
+
+    const { removed } = instance.cleanupExpiredExports(24)
+    assert.ok(removed >= 1)
+    assert.equal(fs.existsSync(oldFile), false)
+
+    // Verify concurrent export queue saturation returns 503 when maxConcurrentExports=1, maxQueuedExports=0
+    const health = await (await fetch(`${baseUrl}/api/health`)).json()
+    if (health.ffmpegAvailable) {
+      const satDir = fs.mkdtempSync(path.join(TEST_SANDBOX_ROOT, 'sat-'))
+      const satServer = createCapCutServer({ dataDir: satDir, maxConcurrentExports: 1, maxQueuedExports: 0 })
+      await new Promise((r) => satServer.server.listen(0, '127.0.0.1', r))
+      const satUrl = `http://127.0.0.1:${satServer.server.address().port}`
+      try {
+        const vidPath = path.join(satDir, 'sat.webm')
+        execFileSync('ffmpeg', [
+          '-y', '-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=30:duration=4', '-c:v', 'libvpx', vidPath,
+        ], { windowsHide: true, stdio: 'ignore' })
+        const vidBuf = fs.readFileSync(vidPath)
+        const p1 = fetch(`${satUrl}/api/export/render`, {
+          method: 'POST',
+          headers: { 'X-Filename': 'job1', 'X-Export-Format': 'mp4', 'X-Export-Width': '1920', 'X-Export-Height': '1080' },
+          body: vidBuf,
+        })
+        const p2 = fetch(`${satUrl}/api/export/render`, {
+          method: 'POST',
+          headers: { 'X-Filename': 'job2', 'X-Export-Format': 'mp4', 'X-Export-Width': '1920', 'X-Export-Height': '1080' },
+          body: vidBuf,
+        })
+        const [r1, r2] = await Promise.all([p1, p2])
+        const statuses = [r1.status, r2.status].sort()
+        assert.deepEqual(statuses, [200, 503])
+      } finally {
+        await new Promise((r) => satServer.server.close(r))
+        fs.rmSync(satDir, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it('muxes video + separate WAV audio into MP4 and exports MP3 via FFmpeg', async () => {
+    const health = await (await fetch(`${baseUrl}/api/health`)).json()
+    if (!health.ffmpegAvailable) return
+
+    const vidPath = path.join(tmpDir, 'test-in.webm')
+    const audPath = path.join(tmpDir, 'test-in.wav')
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'color=c=cyan:s=320x240:d=0.5', '-c:v', 'libvpx', vidPath,
+    ], { windowsHide: true, stdio: 'ignore' })
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5', audPath,
+    ], { windowsHide: true, stdio: 'ignore' })
+
+    const upAud = await fetch(`${baseUrl}/api/export/upload-audio`, {
+      method: 'POST',
+      body: fs.readFileSync(audPath),
+    })
+    assert.equal(upAud.status, 200)
+    const { audioFile } = await upAud.json()
+    assert.ok(audioFile)
+
+    const mp4Res = await fetch(`${baseUrl}/api/export/render`, {
+      method: 'POST',
+      headers: {
+        'X-Filename': 'mux-test',
+        'X-Export-Format': 'mp4',
+        'X-Export-Fps': '24',
+        'X-Export-Width': '640',
+        'X-Export-Height': '360',
+        'X-Audio-File': audioFile,
+      },
+      body: fs.readFileSync(vidPath),
+    })
+    assert.equal(mp4Res.status, 200)
+    const mp4Json = await mp4Res.json()
+    assert.equal(mp4Json.export.format, 'mp4')
+    const exportedMp4 = path.join(instance.exportsDir, mp4Json.export.filename)
+    assert.ok(fs.existsSync(exportedMp4))
+
+    const probeOut = execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', exportedMp4,
+    ], { windowsHide: true, encoding: 'utf8' })
+    const probe = JSON.parse(probeOut)
+    const types = probe.streams.map((s) => s.codec_type)
+    assert.ok(types.includes('video'), `expected video stream, got ${types}`)
+    assert.ok(types.includes('audio'), `expected audio stream, got ${types}`)
+
+    assert.equal(fs.existsSync(path.join(instance.exportsDir, audioFile)), false)
+
+    const mp3Res = await fetch(`${baseUrl}/api/export/render`, {
+      method: 'POST',
+      headers: {
+        'X-Filename': 'audio-only',
+        'X-Export-Format': 'mp3',
+        'X-Input-Type': 'audio/wav',
+      },
+      body: fs.readFileSync(audPath),
+    })
+    assert.equal(mp3Res.status, 200)
+    const mp3Json = await mp3Res.json()
+    assert.equal(mp3Json.export.format, 'mp3')
+    assert.ok(mp3Json.export.size > 1000)
+  })
+
+  it('rejects malformed URLs, empty uploads, and invalid project ids with 400', async () => {
+    const badUri = await fetch(`${baseUrl}/api/projects/%E0%A4%A`)
+    assert.equal(badUri.status, 400)
+
+    const emptyMedia = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: { 'X-Filename': 'empty.bin' },
+      body: Buffer.alloc(0),
+    })
+    assert.equal(emptyMedia.status, 400)
+
+    const emptyExport = await fetch(`${baseUrl}/api/export/render`, {
+      method: 'POST',
+      headers: { 'X-Filename': 'empty' },
+      body: Buffer.alloc(0),
+    })
+    assert.equal(emptyExport.status, 400)
+
+    const badProjId = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: '__proto__', name: 'Evil' }),
+    })
+    assert.equal(badProjId.status, 400)
+  })
+})

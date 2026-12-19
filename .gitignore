@@ -1,0 +1,13 @@
+/node_modules/
+/.pnpm-store/
+/.npm-cache/
+/.npmrc
+/app/.npmrc
+/data/
+/quarantine/
+/repos/
+/app/node_modules/
+/app/dist/
+/.env
+*.log
+/.test-tmp/

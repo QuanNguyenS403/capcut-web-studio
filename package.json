@@ -1,0 +1,13 @@
+{
+  "name": "capcut-web-studio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Self-contained CapCut Web Studio built from sanitized OpenCut + Concat inside D:\\Capcut",
+  "scripts": {
+    "server": "node server/server.mjs",
+    "dev:web": "pnpm --dir app dev",
+    "build": "pnpm --dir app build",
+    "test": "pnpm --dir app test",
+    "test:server": "node --test server/server.test.mjs"
+  }
+}
