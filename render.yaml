@@ -24,3 +24,7 @@ services:
         value: "3"
       - key: EXPORT_TTL_HOURS
         value: "6"
+      - key: FFMPEG_PRESET
+        value: veryfast
+      - key: FFMPEG_THREADS
+        value: "2"
