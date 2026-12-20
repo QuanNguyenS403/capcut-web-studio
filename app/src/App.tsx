@@ -52,6 +52,7 @@ import {
   duplicateClipInProject,
   duplicateProjectRecord,
   exportProjectCaptions,
+  extendClipDurationInProject,
   findClip,
   findNonOverlappingTrack,
   findTrackJunctions,
@@ -61,8 +62,11 @@ import {
   parseCaptionsFile,
   relinkMediaAsset,
   removeJunctionTransition,
+  replaceClipMediaInProject,
   splitClipAtTime,
   syncMediaAssetMetadata,
+  toggleClipOverlayTrack,
+  translateClipCaptionsInProject,
   uncompoundClipInProject,
   updateClipInProject,
   updateJunctionTransition,
@@ -1845,6 +1849,159 @@ export function App() {
     )
   }
 
+  const handleReplaceClipFile = useCallback(
+    async (clipId: string, file: File) => {
+      const localUrl = URL.createObjectURL(file)
+      const kind = resolveMediaKind(file)
+      let dur = 5
+      let durationVerified = kind === 'image'
+      if (kind === 'video' || kind === 'audio') {
+        const probe = await probeMediaMetadata(kind, localUrl, file)
+        if (probe.verified && probe.duration && probe.duration > 0) {
+          dur = probe.duration
+          durationVerified = true
+        } else {
+          durationVerified = false
+        }
+      }
+      const assetId = `media-rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const newAsset: MediaAsset = {
+        id: assetId,
+        name: file.name,
+        kind,
+        src: localUrl,
+        duration: dur,
+        durationVerified,
+        origin: 'uploaded',
+        status: 'ready',
+        uploadStatus: 'uploading',
+        uploadProgress: 0,
+        fileSize: file.size,
+        createdAt: new Date().toISOString(),
+      }
+      commitProject((prev) => ({
+        ...replaceClipMediaInProject(prev, clipId, newAsset),
+        media: [newAsset, ...prev.media],
+      }))
+      toast.success(`Đã thay thế clip bằng ${file.name}`)
+
+      void uploadMediaWithProgress(file, { localUrl }).then((uploaded) => {
+        if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
+          registerLocalMediaBlobUrl(uploaded.url, localUrl)
+          syncClipSourceAfterUpload(assetId, localUrl, uploaded.url, uploaded.mediaMeta)
+        }
+      })
+    },
+    [commitProject, syncClipSourceAfterUpload]
+  )
+
+  const handleToggleClipOverlay = useCallback(
+    (clipId: string) => {
+      const res = toggleClipOverlayTrack(project, clipId)
+      if (!res.movedTo) {
+        toast.info('Chỉ chuyển đổi Lớp phủ cho clip nằm trên hàng Video hoặc Lớp phủ')
+        return
+      }
+      commitProject(res.project)
+      toast.success(res.movedTo === 'overlay' ? 'Đã chuyển clip sang Lớp phủ (PIP)' : 'Đã đưa clip về Video chính')
+    },
+    [project, commitProject]
+  )
+
+  const handleExtendClip = useCallback(
+    (clipId: string, extraSeconds: number) => {
+      commitProject((prev) => extendClipDurationInProject(prev, clipId, extraSeconds))
+      toast.success(`Đã kéo dài clip thêm ${extraSeconds}s`)
+    },
+    [commitProject]
+  )
+
+  const handleTranslateClip = useCallback(
+    (clipId: string, sourceLang: string, targetLang: string) => {
+      const res = translateClipCaptionsInProject(project, clipId, sourceLang, targetLang)
+      commitProject(res.project)
+      toast.success(`Đã dịch & tạo ${res.translatedCount} phụ đề (${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()})`)
+    },
+    [project, commitProject]
+  )
+
+  const handleOpenBarTool = useCallback(
+    (toolId: string) => {
+      if (!selectedClip) return
+      switch (toolId) {
+        case 'duplicate':
+          handleDuplicateClip()
+          break
+        case 'overlay':
+          handleToggleClipOverlay(selectedClip.id)
+          handleChangeInspectorGroup('basic')
+          break
+        case 'filters':
+          setActiveAssetTab('filters')
+          handleToggleAssetDrawer(true)
+          break
+        case 'audio-generator':
+          setActiveAssetTab('audio')
+          handleToggleAssetDrawer(true)
+          break
+        case 'extract-audio':
+          handleDetachAudio()
+          break
+        case 'freeze':
+          handleFreezeFrame()
+          break
+        case 'reverse':
+          handleReverseClip()
+          break
+        case 'link':
+          handleCompoundToggle()
+          break
+        case 'change-bg':
+          handleChangeInspectorGroup('background')
+          break
+        case 'camera-tracking':
+          handleChangeInspectorGroup('tracking')
+          break
+        case 'isolate-voice':
+        case 'reduce-noise':
+        case 'audio-effects':
+        case 'enhance-voice':
+          handleChangeInspectorGroup('audio')
+          break
+        case 'retouch':
+        case 'video-quality':
+        case 'remove-bg':
+        case 'ai-remove':
+        case 'ai-expand':
+        case 'ai-remix':
+        case 'ai-extend':
+        case 'eye-contact':
+        case 'relight':
+        case 'auto-reframe':
+        case 'video-translator':
+        case 'lip-sync':
+        case 'mimic-motion':
+        case 'change-expressions':
+          handleChangeInspectorGroup('smart')
+          break
+        default:
+          handleChangeInspectorGroup('basic')
+          break
+      }
+    },
+    [
+      selectedClip,
+      handleDuplicateClip,
+      handleToggleClipOverlay,
+      handleToggleAssetDrawer,
+      handleDetachAudio,
+      handleFreezeFrame,
+      handleReverseClip,
+      handleCompoundToggle,
+      handleChangeInspectorGroup,
+    ]
+  )
+
   const handleImportCapCutDraft = async (file: File) => {
     try {
       const json = JSON.parse(await file.text())
@@ -2137,6 +2294,11 @@ export function App() {
               onToggleCompareRetouch={setCompareRetouchOriginal}
               onToggleStabilize={(clip, enabled, level) => void handleToggleStabilize(clip, enabled, level)}
               onApplyBeautyToAllClips={handleApplyBeautyToAllClips}
+              onReplaceClipFile={(clipId, file) => void handleReplaceClipFile(clipId, file)}
+              onToggleClipOverlay={handleToggleClipOverlay}
+              onExtendClip={handleExtendClip}
+              onAutoReframe={handleAspectRatioChange}
+              onTranslateClip={handleTranslateClip}
             />
           )}
         </div>
@@ -2444,6 +2606,11 @@ export function App() {
               onToggleCompareRetouch={setCompareRetouchOriginal}
               onToggleStabilize={(clip, enabled, level) => void handleToggleStabilize(clip, enabled, level)}
               onApplyBeautyToAllClips={handleApplyBeautyToAllClips}
+              onReplaceClipFile={(clipId, file) => void handleReplaceClipFile(clipId, file)}
+              onToggleClipOverlay={handleToggleClipOverlay}
+              onExtendClip={handleExtendClip}
+              onAutoReframe={handleAspectRatioChange}
+              onTranslateClip={handleTranslateClip}
             />
           )}
         </div>
@@ -2517,6 +2684,8 @@ export function App() {
             commitProject((prev) => removeJunctionTransition(prev, id))
             toast.success('Đã gỡ chuyển tiếp')
           }}
+          onOpenBarTool={handleOpenBarTool}
+          onReplaceClipFile={(clipId, file) => void handleReplaceClipFile(clipId, file)}
         />
 
         {/* Mobile Slide-Up Sheet & Bottom Dock (< 768px) */}
@@ -2596,6 +2765,11 @@ export function App() {
                     onToggleCompareRetouch={setCompareRetouchOriginal}
                     onToggleStabilize={(clip, enabled, level) => void handleToggleStabilize(clip, enabled, level)}
                     onApplyBeautyToAllClips={handleApplyBeautyToAllClips}
+                    onReplaceClipFile={(clipId, file) => void handleReplaceClipFile(clipId, file)}
+                    onToggleClipOverlay={handleToggleClipOverlay}
+                    onExtendClip={handleExtendClip}
+                    onAutoReframe={handleAspectRatioChange}
+                    onTranslateClip={handleTranslateClip}
                   />
                 )}
               </div>

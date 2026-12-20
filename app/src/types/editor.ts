@@ -199,6 +199,92 @@ export interface RetouchBodyConfig {
   brighten: number // 0..100
 }
 
+export interface VideoQualityConfig {
+  enabled: boolean
+  level: 'hd' | 'uhd'
+  sharpen: number // 0..100
+  denoise: number // 0..100
+}
+
+export interface ClipChangeBgConfig {
+  mode: 'none' | 'color' | 'blur' | 'image'
+  color: string
+  blurAmount: number // 0..100
+  imageSrc?: string
+}
+
+export interface AiRemoveRegion {
+  id: string
+  x: number // 0..100 (%)
+  y: number // 0..100 (%)
+  radius: number // 3..35 (% of min dimension)
+}
+
+export interface AiRemoveConfig {
+  enabled: boolean
+  regions: AiRemoveRegion[]
+}
+
+export interface AiExpandConfig {
+  enabled: boolean
+  mode: 'blur' | 'mirror'
+  amount: number // 0..50 (%)
+}
+
+export type AiRemixStyle = 'none' | 'anime' | 'oil' | 'sketch' | 'cyberpunk' | 'popart' | 'pixel'
+
+export interface AiRemixConfig {
+  style: AiRemixStyle
+  intensity: number // 0..100
+}
+
+export interface EyeContactConfig {
+  enabled: boolean
+  intensity: number // 0..100
+}
+
+export type RelightPreset = 'none' | 'warm-sunset' | 'studio-key' | 'neon-cyan' | 'rim-pink' | 'soft-fill'
+
+export interface RelightConfig {
+  enabled: boolean
+  preset: RelightPreset
+  intensity: number // 0..100
+  angle: number // -180..180
+}
+
+export interface MotionBlurConfig {
+  enabled: boolean
+  blur: number // 0..100
+  blend: number // 0..100
+  direction: 'both' | 'forward' | 'backward'
+}
+
+export interface LipSyncConfig {
+  enabled: boolean
+  script: string
+  intensity: number // 0..100
+}
+
+export type MimicMotionPreset = 'none' | 'nod' | 'sway' | 'bounce' | 'tilt'
+
+export interface MimicMotionConfig {
+  preset: MimicMotionPreset
+  intensity: number // 0..100
+}
+
+export type ExpressionPreset = 'none' | 'smile' | 'surprised' | 'wink' | 'cool'
+
+export interface ExpressionConfig {
+  preset: ExpressionPreset
+  intensity: number // 0..100
+}
+
+export interface VideoTranslatorConfig {
+  enabled: boolean
+  sourceLang: string
+  targetLang: string
+}
+
 export interface MaskConfig {
   shape: MaskShape
   x: number // -100..100
@@ -309,6 +395,18 @@ export interface Clip {
   retouchBody: RetouchBodyConfig
   chromaKey: ChromaKeyConfig
   mask: MaskConfig
+  videoQuality?: VideoQualityConfig
+  changeBg?: ClipChangeBgConfig
+  aiRemove?: AiRemoveConfig
+  aiExpand?: AiExpandConfig
+  aiRemix?: AiRemixConfig
+  eyeContact?: EyeContactConfig
+  relight?: RelightConfig
+  motionBlur?: MotionBlurConfig
+  lipSync?: LipSyncConfig
+  mimicMotion?: MimicMotionConfig
+  expression?: ExpressionConfig
+  videoTranslator?: VideoTranslatorConfig
 
   // Speed & Time
   speed: SpeedConfig
@@ -329,6 +427,7 @@ export interface Clip {
   fadeOut: number // seconds
   noiseReduction: boolean
   voiceIsolation: boolean
+  enhanceVoice?: number // 0..100
   audioEffect: AudioEffectPreset
   waveform?: number[]
 
@@ -680,8 +779,21 @@ export function createDefaultClip(partial: Partial<Clip> & Pick<Clip, 'id' | 'tr
     fadeOut: 0,
     noiseReduction: false,
     voiceIsolation: false,
+    enhanceVoice: 0,
     audioEffect: 'none',
     retouchTarget: 'all',
+    videoQuality: { enabled: false, level: 'hd', sharpen: 45, denoise: 25, ...(partial.videoQuality || {}) },
+    changeBg: { mode: 'none', color: '#0f172a', blurAmount: 45, ...(partial.changeBg || {}) },
+    aiRemove: { enabled: false, regions: [], ...(partial.aiRemove || {}) },
+    aiExpand: { enabled: false, mode: 'blur', amount: 18, ...(partial.aiExpand || {}) },
+    aiRemix: { style: 'none', intensity: 80, ...(partial.aiRemix || {}) },
+    eyeContact: { enabled: false, intensity: 75, ...(partial.eyeContact || {}) },
+    relight: { enabled: false, preset: 'none', intensity: 65, angle: 35, ...(partial.relight || {}) },
+    motionBlur: { enabled: false, blur: 55, blend: 50, direction: 'both', ...(partial.motionBlur || {}) },
+    lipSync: { enabled: false, script: '', intensity: 75, ...(partial.lipSync || {}) },
+    mimicMotion: { preset: 'none', intensity: 65, ...(partial.mimicMotion || {}) },
+    expression: { preset: 'none', intensity: 70, ...(partial.expression || {}) },
+    videoTranslator: { enabled: false, sourceLang: 'vi', targetLang: 'en', ...(partial.videoTranslator || {}) },
     ...partial,
     beautySmooth: rawBeauty,
     stabilize: rawStabEnabled,

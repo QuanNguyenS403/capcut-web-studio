@@ -1,11 +1,14 @@
 import {
   clipContainsTime,
+  type AiRemixStyle,
+  type AiRemoveRegion,
   type Clip,
   type ColorAdjustment,
   type Keyframe,
   type KeyframeProperty,
   type MaskConfig,
   type Project,
+  type RelightConfig,
   type TimelineTransition,
   type Track,
 } from '../types/editor'
@@ -330,6 +333,247 @@ export function applySmartCutoutToImageData(imgData: ImageData, kw: number, kh: 
   }
 
   return imgData
+}
+
+export function applyAiRemoveToImageData(
+  imgData: ImageData,
+  kw: number,
+  kh: number,
+  regions: AiRemoveRegion[]
+): ImageData {
+  if (!regions || regions.length === 0 || kw < 4 || kh < 4) return imgData
+  const d = imgData.data
+  const src = new Uint8ClampedArray(d)
+  const minDim = Math.min(kw, kh)
+
+  for (const reg of regions) {
+    const cx = (Math.max(0, Math.min(100, reg.x)) / 100) * kw
+    const cy = (Math.max(0, Math.min(100, reg.y)) / 100) * kh
+    const r = Math.max(3, (Math.max(2, Math.min(40, reg.radius)) / 100) * minDim)
+    const x0 = Math.max(0, Math.floor(cx - r))
+    const x1 = Math.min(kw - 1, Math.ceil(cx + r))
+    const y0 = Math.max(0, Math.floor(cy - r))
+    const y1 = Math.min(kh - 1, Math.ceil(cy + r))
+
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - cx
+        const dy = y - cy
+        const dist = Math.hypot(dx, dy)
+        if (dist > r) continue
+
+        // Sample boundary pixels just outside the circle along opposite & orthogonal rays
+        const angle = Math.atan2(dy, dx)
+        const sampleAngles = [angle, angle + Math.PI, angle + Math.PI * 0.5, angle - Math.PI * 0.5]
+        let sumR = 0
+        let sumG = 0
+        let sumB = 0
+        let wSum = 0
+        const ringR = r + Math.max(2, r * 0.25)
+
+        for (let aIdx = 0; aIdx < sampleAngles.length; aIdx++) {
+          const sx = Math.max(0, Math.min(kw - 1, Math.round(cx + Math.cos(sampleAngles[aIdx]) * ringR)))
+          const sy = Math.max(0, Math.min(kh - 1, Math.round(cy + Math.sin(sampleAngles[aIdx]) * ringR)))
+          const sp = (sy * kw + sx) * 4
+          const w = aIdx === 0 ? 1.5 : 1.0
+          sumR += src[sp] * w
+          sumG += src[sp + 1] * w
+          sumB += src[sp + 2] * w
+          wSum += w
+        }
+
+        const fillR = sumR / Math.max(1, wSum)
+        const fillG = sumG / Math.max(1, wSum)
+        const fillB = sumB / Math.max(1, wSum)
+        const feather = dist > r * 0.72 ? 1 - (dist - r * 0.72) / Math.max(1, r * 0.28) : 1
+        const dp = (y * kw + x) * 4
+        d[dp] = Math.round(d[dp] * (1 - feather) + fillR * feather)
+        d[dp + 1] = Math.round(d[dp + 1] * (1 - feather) + fillG * feather)
+        d[dp + 2] = Math.round(d[dp + 2] * (1 - feather) + fillB * feather)
+      }
+    }
+  }
+  return imgData
+}
+
+export function applyVideoQualityToImageData(
+  imgData: ImageData,
+  kw: number,
+  kh: number,
+  level: 'hd' | 'uhd',
+  sharpen: number,
+  denoise: number
+): ImageData {
+  if (kw < 3 || kh < 3) return imgData
+  const d = imgData.data
+  const src = new Uint8ClampedArray(d)
+  const sharpAmt = (Math.max(0, Math.min(100, sharpen)) / 100) * (level === 'uhd' ? 1.15 : 0.75)
+  const denoiseAmt = Math.max(0, Math.min(100, denoise)) / 100
+
+  for (let y = 1; y < kh - 1; y++) {
+    for (let x = 1; x < kw - 1; x++) {
+      const idx = (y * kw + x) * 4
+      const up = idx - kw * 4
+      const dn = idx + kw * 4
+      const lf = idx - 4
+      const rt = idx + 4
+
+      for (let c = 0; c < 3; c++) {
+        const center = src[idx + c]
+        const avg4 = (src[up + c] + src[dn + c] + src[lf + c] + src[rt + c]) * 0.25
+        const diff = center - avg4
+        // Suppress tiny sensor noise below threshold while enhancing real edges
+        let nextVal = center
+        if (Math.abs(diff) < 12 * denoiseAmt) {
+          nextVal = center * (1 - denoiseAmt * 0.55) + avg4 * (denoiseAmt * 0.55)
+        } else {
+          nextVal = center + diff * sharpAmt
+        }
+        if (level === 'uhd') {
+          nextVal = (nextVal - 128) * 1.04 + 128
+        }
+        d[idx + c] = Math.max(0, Math.min(255, Math.round(nextVal)))
+      }
+    }
+  }
+  return imgData
+}
+
+export function applyAiRemixToImageData(
+  imgData: ImageData,
+  kw: number,
+  kh: number,
+  style: AiRemixStyle,
+  intensity: number
+): ImageData {
+  if (style === 'none' || intensity <= 0 || kw < 3 || kh < 3) return imgData
+  const d = imgData.data
+  const src = new Uint8ClampedArray(d)
+  const k = Math.max(0, Math.min(1, intensity / 100))
+
+  if (style === 'pixel') {
+    const block = Math.max(4, Math.round(Math.min(kw, kh) * 0.028))
+    for (let y = 0; y < kh; y += block) {
+      for (let x = 0; x < kw; x += block) {
+        const sx = Math.min(kw - 1, x + (block >> 1))
+        const sy = Math.min(kh - 1, y + (block >> 1))
+        const sp = (sy * kw + sx) * 4
+        const pr = src[sp]
+        const pg = src[sp + 1]
+        const pb = src[sp + 2]
+        for (let by = y; by < Math.min(kh, y + block); by++) {
+          for (let bx = x; bx < Math.min(kw, x + block); bx++) {
+            const p = (by * kw + bx) * 4
+            d[p] = Math.round(src[p] * (1 - k) + pr * k)
+            d[p + 1] = Math.round(src[p + 1] * (1 - k) + pg * k)
+            d[p + 2] = Math.round(src[p + 2] * (1 - k) + pb * k)
+          }
+        }
+      }
+    }
+    return imgData
+  }
+
+  for (let y = 0; y < kh; y++) {
+    for (let x = 0; x < kw; x++) {
+      const p = (y * kw + x) * 4
+      const r = src[p]
+      const g = src[p + 1]
+      const b = src[p + 2]
+      let nr = r
+      let ng = g
+      let nb = b
+
+      if (style === 'anime') {
+        const step = 42
+        nr = Math.round(r / step) * step
+        ng = Math.round(g / step) * step
+        nb = Math.round(b / step) * step
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b
+        nr = Math.min(255, nr + (nr - luma) * 0.25)
+        ng = Math.min(255, ng + (ng - luma) * 0.25)
+        nb = Math.min(255, nb + (nb - luma) * 0.25)
+        if (x > 0 && y > 0 && x < kw - 1 && y < kh - 1) {
+          const right = (y * kw + x + 1) * 4
+          const down = ((y + 1) * kw + x) * 4
+          const edge =
+            Math.abs(r - src[right]) +
+            Math.abs(g - src[right + 1]) +
+            Math.abs(r - src[down]) +
+            Math.abs(g - src[down + 1])
+          if (edge > 95) {
+            nr *= 0.35
+            ng *= 0.35
+            nb *= 0.35
+          }
+        }
+      } else if (style === 'oil') {
+        const q = 32
+        nr = Math.round(r / q) * q * 1.04
+        ng = Math.round(g / q) * q * 1.02
+        nb = Math.round(b / q) * q * 0.96
+      } else if (style === 'sketch') {
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b
+        let edge = 0
+        if (x < kw - 1 && y < kh - 1) {
+          const right = (y * kw + x + 1) * 4
+          const down = ((y + 1) * kw + x) * 4
+          const lr = 0.299 * src[right] + 0.587 * src[right + 1] + 0.114 * src[right + 2]
+          const ld = 0.299 * src[down] + 0.587 * src[down + 1] + 0.114 * src[down + 2]
+          edge = Math.min(255, (Math.abs(luma - lr) + Math.abs(luma - ld)) * 3.2)
+        }
+        const paper = Math.max(0, Math.min(255, 248 - edge + (luma - 128) * 0.18))
+        nr = paper
+        ng = paper
+        nb = Math.max(0, paper - 4)
+      } else if (style === 'cyberpunk') {
+        const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+        nr = luma * 245 + (1 - luma) * 24
+        ng = luma * 75 + (1 - luma) * 210
+        nb = Math.min(255, luma * 235 + (1 - luma) * 245)
+      } else if (style === 'popart') {
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b
+        if (luma < 85) {
+          nr = 28; ng = 20; nb = 65
+        } else if (luma < 170) {
+          nr = 236; ng = 64; nb = 148
+        } else {
+          nr = 250; ng = 224; nb = 72
+        }
+      }
+
+      d[p] = Math.max(0, Math.min(255, Math.round(r * (1 - k) + nr * k)))
+      d[p + 1] = Math.max(0, Math.min(255, Math.round(g * (1 - k) + ng * k)))
+      d[p + 2] = Math.max(0, Math.min(255, Math.round(b * (1 - k) + nb * k)))
+    }
+  }
+  return imgData
+}
+
+function drawRelightOverlay(ctx: CanvasRenderingContext2D, relight: RelightConfig | undefined, w: number, h: number) {
+  if (!relight || !relight.enabled || relight.preset === 'none' || relight.intensity <= 0) return
+  const alpha = Math.max(0, Math.min(0.85, (relight.intensity / 100) * 0.65))
+  const rad = ((relight.angle || 35) * Math.PI) / 180
+  const lx = Math.cos(rad) * w * 0.38
+  const ly = Math.sin(rad) * h * 0.38
+
+  const colorMap: Record<RelightConfig['preset'], [string, string]> = {
+    none: ['rgba(255,255,255,0)', 'rgba(0,0,0,0)'],
+    'warm-sunset': [`rgba(255,148,72,${alpha.toFixed(2)})`, 'rgba(42,18,56,0.22)'],
+    'studio-key': [`rgba(255,248,225,${alpha.toFixed(2)})`, 'rgba(15,23,42,0.18)'],
+    'neon-cyan': [`rgba(34,211,238,${alpha.toFixed(2)})`, 'rgba(168,85,247,0.24)'],
+    'rim-pink': [`rgba(244,114,182,${alpha.toFixed(2)})`, 'rgba(14,116,144,0.2)'],
+    'soft-fill': [`rgba(248,250,252,${(alpha * 0.8).toFixed(2)})`, 'rgba(255,255,255,0)'],
+  }
+  const [hi, lo] = colorMap[relight.preset] || colorMap['studio-key']
+  ctx.save()
+  ctx.globalCompositeOperation = 'screen'
+  const grad = ctx.createRadialGradient(lx, ly, w * 0.05, lx, ly, Math.max(w, h) * 0.78)
+  grad.addColorStop(0, hi)
+  grad.addColorStop(1, lo)
+  ctx.fillStyle = grad
+  ctx.fillRect(-w / 2, -h / 2, w, h)
+  ctx.restore()
 }
 
 function traceMaskPath(ctx: CanvasRenderingContext2D, mask: MaskConfig, w: number, h: number) {
@@ -755,11 +999,30 @@ function renderVisualClip(
   const geom = computeClipFrameGeometry(ctx, clip, project, time, cache, activeEffectOverlays, junctionOverride)
   const { cx, cy, scale, rotRad, alpha, transFlash } = geom
 
+  let mimicDx = 0
+  let mimicDy = 0
+  let mimicRot = 0
+  if (clip.mimicMotion && clip.mimicMotion.preset !== 'none' && clip.mimicMotion.intensity > 0) {
+    const mk = clip.mimicMotion.intensity / 100
+    const p = clip.mimicMotion.preset
+    if (p === 'nod') {
+      mimicDy = Math.sin(localTime * 4.2) * height * 0.018 * mk
+      mimicRot = Math.sin(localTime * 4.2) * 0.025 * mk
+    } else if (p === 'sway') {
+      mimicDx = Math.sin(localTime * 2.6) * width * 0.022 * mk
+      mimicRot = Math.sin(localTime * 2.6) * 0.035 * mk
+    } else if (p === 'bounce') {
+      mimicDy = Math.abs(Math.sin(localTime * 5.2)) * -height * 0.028 * mk
+    } else if (p === 'tilt') {
+      mimicRot = Math.sin(localTime * 2.1) * 0.06 * mk
+    }
+  }
+
   ctx.save()
   ctx.globalAlpha = alpha
   ctx.globalCompositeOperation = clip.blendMode === 'normal' ? 'source-over' : clip.blendMode
-  ctx.translate(cx, cy)
-  ctx.rotate(rotRad)
+  ctx.translate(cx + mimicDx, cy + mimicDy)
+  ctx.rotate(rotRad + mimicRot)
   ctx.scale((clip.flipH ? -1 : 1) * scale, (clip.flipV ? -1 : 1) * scale)
 
   const extraCss: string[] = []
@@ -883,7 +1146,90 @@ function renderVisualClip(
 
       const compareOriginal = Boolean(renderOptions?.compareBeforeClipId && renderOptions.compareBeforeClipId === clip.id)
       const applyBeauty = !compareOriginal && hasAnyBeautyEffect(clip)
-      const needsPixelPipeline = applyBeauty || clip.chromaKey.enabled || clip.smartCutout
+      const applyQuality = Boolean(clip.videoQuality?.enabled)
+      const applyAiRemove = Boolean(clip.aiRemove?.enabled && clip.aiRemove.regions.length > 0)
+      const applyAiRemix = Boolean(clip.aiRemix && clip.aiRemix.style !== 'none' && clip.aiRemix.intensity > 0)
+      const needsPixelPipeline =
+        applyBeauty || applyQuality || applyAiRemove || applyAiRemix || clip.chromaKey.enabled || clip.smartCutout
+
+      const drawExpandedBackdrop = () => {
+        if (!clip.aiExpand?.enabled || clip.aiExpand.amount <= 0) return { innerScale: 1 }
+        const amt = Math.max(0, Math.min(45, clip.aiExpand.amount)) / 100
+        const innerScale = 1 - amt
+        ctx.save()
+        if (clip.aiExpand.mode === 'mirror') {
+          ctx.scale(-1.08, 1.08)
+          ctx.filter = 'blur(8px) brightness(0.92)'
+        } else {
+          ctx.scale(1.12, 1.12)
+          ctx.filter = 'blur(18px) brightness(0.86)'
+        }
+        ctx.drawImage(el, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
+        ctx.restore()
+        return { innerScale }
+      }
+
+      const drawReplacementBgIfKeyed = () => {
+        if (!clip.chromaKey.enabled && !clip.smartCutout) return
+        const cbg = clip.changeBg
+        if (!cbg || cbg.mode === 'none') return
+        ctx.save()
+        if (cbg.mode === 'color') {
+          ctx.fillStyle = cbg.color || '#0f172a'
+          ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH)
+        } else if (cbg.mode === 'blur') {
+          ctx.filter = `blur(${Math.max(4, Math.round((cbg.blurAmount || 45) * 0.3))}px)`
+          ctx.drawImage(el, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
+        } else if (cbg.mode === 'image' && cbg.imageSrc) {
+          const bgImg = cache.images.get(cbg.imageSrc)
+          if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+            ctx.drawImage(bgImg, -drawW / 2, -drawH / 2, drawW, drawH)
+          } else {
+            ctx.fillStyle = cbg.color || '#0f172a'
+            ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH)
+          }
+        }
+        ctx.restore()
+      }
+
+      const { innerScale } = drawExpandedBackdrop()
+      if (innerScale !== 1) {
+        ctx.save()
+        ctx.scale(innerScale, innerScale)
+      }
+
+      drawReplacementBgIfKeyed()
+
+      const drawWithMotionBlur = (drawSource: CanvasImageSource, isFullCanvas: boolean) => {
+        const mb = clip.motionBlur
+        if (!mb?.enabled || mb.blur <= 0) {
+          if (isFullCanvas) {
+            ctx.drawImage(drawSource, -drawW / 2, -drawH / 2, drawW, drawH)
+          } else {
+            ctx.drawImage(drawSource, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
+          }
+          return
+        }
+        const shiftPx = (mb.blur / 100) * drawW * 0.032
+        const trailAlpha = Math.max(0.08, Math.min(0.45, (mb.blend / 100) * 0.42))
+        const dirSign = mb.direction === 'backward' ? -1 : 1
+        const offsets = mb.direction === 'both' ? [-shiftPx, shiftPx] : [dirSign * shiftPx * 0.5, dirSign * shiftPx]
+        const prevAlpha = ctx.globalAlpha
+        for (const ox of offsets) {
+          ctx.globalAlpha = prevAlpha * trailAlpha
+          if (isFullCanvas) {
+            ctx.drawImage(drawSource, -drawW / 2 + ox, -drawH / 2, drawW, drawH)
+          } else {
+            ctx.drawImage(drawSource, sx, sy, sw, sh, -drawW / 2 + ox, -drawH / 2, drawW, drawH)
+          }
+        }
+        ctx.globalAlpha = prevAlpha
+        if (isFullCanvas) {
+          ctx.drawImage(drawSource, -drawW / 2, -drawH / 2, drawW, drawH)
+        } else {
+          ctx.drawImage(drawSource, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
+        }
+      }
 
       if (needsPixelPipeline) {
         const maxDim = renderOptions?.isExport ? 720 : 540
@@ -900,25 +1246,46 @@ function renderVisualClip(
           }
         }
 
+        const isAnimatedFace = Boolean(clip.lipSync?.enabled && clip.lipSync.intensity > 0)
         const staticCacheKey =
-          clip.kind === 'image'
+          clip.kind === 'image' && !isAnimatedFace
             ? `${getCanonicalMediaKey(clip)}::${kw}x${kh}::${sx.toFixed(1)},${sy.toFixed(1)},${sw.toFixed(1)},${sh.toFixed(1)}::${
                 clip.chromaKey.enabled ? `${clip.chromaKey.color}_${clip.chromaKey.similarity}_${clip.chromaKey.smoothness}_${clip.chromaKey.spill}` : ''
-              }::${clip.smartCutout ? 1 : 0}::${applyBeauty ? getBeautySignature(clip) : 'orig'}`
+              }::${clip.smartCutout ? 1 : 0}::${applyBeauty ? getBeautySignature(clip) : 'orig'}::${
+                applyQuality ? JSON.stringify(clip.videoQuality) : ''
+              }::${applyAiRemove ? JSON.stringify(clip.aiRemove) : ''}::${
+                applyAiRemix ? JSON.stringify(clip.aiRemix) : ''
+              }`
             : null
 
         const cachedCanvas = staticCacheKey ? processedImageCache.get(staticCacheKey) : undefined
         if (cachedCanvas) {
-          ctx.drawImage(cachedCanvas, -drawW / 2, -drawH / 2, drawW, drawH)
+          drawWithMotionBlur(cachedCanvas, true)
         } else {
           const [off, octx] = getOffscreen(kw, kh)
           octx.clearRect(0, 0, kw, kh)
           octx.drawImage(el, sx, sy, sw, sh, 0, 0, kw, kh)
           const imgData = octx.getImageData(0, 0, kw, kh)
 
+          if (applyAiRemove && clip.aiRemove) {
+            applyAiRemoveToImageData(imgData, kw, kh, clip.aiRemove.regions)
+          }
+          if (applyQuality && clip.videoQuality) {
+            applyVideoQualityToImageData(
+              imgData,
+              kw,
+              kh,
+              clip.videoQuality.level,
+              clip.videoQuality.sharpen,
+              clip.videoQuality.denoise
+            )
+          }
           if (applyBeauty) {
             const frameBucket = clip.kind === 'video' ? Math.floor(computeSourceTime(clip, localTime) * 10) : 0
-            processBeautyImageData(imgData, kw, kh, clip, frameBucket)
+            processBeautyImageData(imgData, kw, kh, clip, frameBucket, localTime)
+          }
+          if (applyAiRemix && clip.aiRemix) {
+            applyAiRemixToImageData(imgData, kw, kh, clip.aiRemix.style, clip.aiRemix.intensity)
           }
           if (clip.chromaKey.enabled) {
             applyChromaKeyToImageData(
@@ -946,10 +1313,16 @@ function renderVisualClip(
             processedImageCache.set(staticCacheKey, snapCanvas)
           }
 
-          ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH)
+          drawWithMotionBlur(off, true)
         }
       } else {
-        ctx.drawImage(el, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
+        drawWithMotionBlur(el, false)
+      }
+
+      drawRelightOverlay(ctx, clip.relight, drawW, drawH)
+
+      if (innerScale !== 1) {
+        ctx.restore()
       }
 
       ctx.restore()

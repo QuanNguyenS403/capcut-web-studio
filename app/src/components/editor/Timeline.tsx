@@ -80,7 +80,48 @@ interface TimelineProps {
   onApplyTransitionAtJunction?: (trackId: string, leftClipId: string, rightClipId: string, transitionId: string, name: string) => void
   onUpdateJunctionTransition?: (id: string, patch: Partial<Pick<TimelineTransition, 'duration' | 'transitionId' | 'name'>>) => void
   onRemoveJunctionTransition?: (id: string) => void
+  onOpenBarTool?: (toolId: string) => void
+  onReplaceClipFile?: (clipId: string, file: File) => void
 }
+
+const CLIP_BAR_ITEMS: { id: string; label: string; videoOnly?: boolean; visualOnly?: boolean; audioCapableOnly?: boolean }[] = [
+  { id: 'crop', label: 'Cắt khung', visualOnly: true },
+  { id: 'duplicate', label: 'Nhân đôi' },
+  { id: 'replace', label: 'Thay thế', visualOnly: true },
+  { id: 'overlay', label: 'Lớp phủ', visualOnly: true },
+  { id: 'adjust', label: 'Điều chỉnh', visualOnly: true },
+  { id: 'filters', label: 'Bộ lọc', visualOnly: true },
+  { id: 'retouch', label: 'Làm đẹp', visualOnly: true },
+  { id: 'video-quality', label: 'Chất lượng video', visualOnly: true },
+  { id: 'remove-bg', label: 'Xóa nền', visualOnly: true },
+  { id: 'change-bg', label: 'Đổi nền', visualOnly: true },
+  { id: 'ai-remove', label: 'Xóa vật thể AI', visualOnly: true },
+  { id: 'ai-expand', label: 'Mở rộng AI', visualOnly: true },
+  { id: 'ai-remix', label: 'AI Remix', visualOnly: true },
+  { id: 'ai-extend', label: 'AI Extend', visualOnly: true },
+  { id: 'eye-contact', label: 'Giao tiếp mắt', visualOnly: true },
+  { id: 'relight', label: 'Chiếu sáng lại', visualOnly: true },
+  { id: 'opacity', label: 'Độ mờ', visualOnly: true },
+  { id: 'auto-reframe', label: 'Auto reframe', visualOnly: true },
+  { id: 'stabilize', label: 'Ổn định', videoOnly: true },
+  { id: 'camera-tracking', label: 'Camera tracking', videoOnly: true },
+  { id: 'audio-generator', label: 'Tạo âm thanh' },
+  { id: 'extract-audio', label: 'Tách âm thanh', videoOnly: true },
+  { id: 'isolate-voice', label: 'Tách giọng nói', audioCapableOnly: true },
+  { id: 'reduce-noise', label: 'Giảm nhiễu', audioCapableOnly: true },
+  { id: 'audio-effects', label: 'Hiệu ứng giọng', audioCapableOnly: true },
+  { id: 'enhance-voice', label: 'Tăng cường giọng', audioCapableOnly: true },
+  { id: 'video-translator', label: 'Dịch video', audioCapableOnly: true },
+  { id: 'freeze', label: 'Đóng băng', visualOnly: true },
+  { id: 'reverse', label: 'Đảo ngược', videoOnly: true },
+  { id: 'mask', label: 'Mặt nạ', visualOnly: true },
+  { id: 'link', label: 'Liên kết' },
+  { id: 'motion-blur', label: 'Motion blur', visualOnly: true },
+  { id: 'lip-sync', label: 'Khớp khẩu hình', visualOnly: true },
+  { id: 'mimic-motion', label: 'Bắt chước chuyển động', visualOnly: true },
+  { id: 'change-expressions', label: 'Đổi biểu cảm', visualOnly: true },
+  { id: 'transform', label: 'Biến đổi', visualOnly: true },
+]
 
 const TRACK_COLORS_DARK: Record<TrackType, string> = {
   video: 'bg-[#00C4CC]/20 border-[#00C4CC]/55 text-cyan-50',
@@ -267,6 +308,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onApplyTransitionAtJunction,
   onUpdateJunctionTransition,
   onRemoveJunctionTransition,
+  onOpenBarTool,
+  onReplaceClipFile,
 }) => {
   const isLegacy = uiPrefs?.uiMode === 'legacy'
   const [internalPxPerSec, setInternalPxPerSec] = useState(63)
@@ -552,7 +595,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   }
 
   // ==================== TARGET CAPCUT WEB TRANSPORT + CONTENT-DRIVEN TIMELINE ====================
-  const timelineHeight = Math.min(228, Math.max(152, 49 + 26 + visibleTracks.length * 52 + 12))
+  const showClipBar = Boolean(selectedClip && onOpenBarTool)
+  const timelineHeight = Math.min(showClipBar ? 260 : 228, Math.max(152, 49 + (showClipBar ? 32 : 0) + 26 + visibleTracks.length * 52 + 12))
 
   return (
     <section
@@ -813,6 +857,58 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Row 3b: Scrollable Clip Edit Bar (parity with official CapCut Edit bar) */}
+      {showClipBar && selectedClip && (
+        <div
+          role="toolbar"
+          aria-label="Thanh hiệu ứng clip"
+          style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
+          className="h-[32px] shrink-0 px-2.5 border-b flex items-center gap-1 overflow-x-auto no-scrollbar"
+        >
+          {CLIP_BAR_ITEMS.filter((item) => {
+            const isVisual = selectedClip.kind === 'video' || selectedClip.kind === 'image' || selectedClip.kind === 'sticker' || selectedClip.kind === 'color'
+            const isAudioCapable = selectedClip.kind === 'video' || selectedClip.kind === 'audio'
+            if (item.videoOnly && selectedClip.kind !== 'video') return false
+            if (item.visualOnly && !isVisual) return false
+            if (item.audioCapableOnly && !isAudioCapable) return false
+            return true
+          }).map((item) => {
+            if (item.id === 'replace' && onReplaceClipFile) {
+              return (
+                <label
+                  key={item.id}
+                  style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}
+                  className="cursor-pointer shrink-0 px-2 py-0.5 rounded-md border text-[10px] font-medium whitespace-nowrap hover:border-[#00C4CC]"
+                >
+                  {item.label}
+                  <input
+                    type="file"
+                    accept="video/*,image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) onReplaceClipFile(selectedClip.id, f)
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+              )
+            }
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onOpenBarTool?.(item.id)}
+                style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}
+                className="cursor-pointer shrink-0 px-2 py-0.5 rounded-md border text-[10px] font-medium whitespace-nowrap hover:border-[#00C4CC] hover:text-[#00A8B0] transition-colors"
+              >
+                {item.label}
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {/* Row 4: Content-Driven Track Rows (Section 2.1, G07) */}
       <div className="flex-1 min-h-0 flex overflow-hidden">

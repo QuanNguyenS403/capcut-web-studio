@@ -2,25 +2,41 @@ import React, { useState } from 'react'
 import {
   Activity,
   AudioWaveform,
+  Crop,
   Crosshair,
   Diamond,
+  Eraser,
+  Expand,
+  Eye,
   FlipHorizontal2,
   FlipVertical2,
   Gauge,
+  Languages,
   Layers,
   Palette,
+  RefreshCw,
   RotateCcw,
   Sliders,
+  Smile,
   Sparkles,
+  Sun,
   Trash2,
   Type,
   Video,
   Volume2,
   Wand2,
+  Wind,
   X,
 } from 'lucide-react'
 import { ANIMATION_PRESETS, FILTER_PRESETS, SPEED_CURVE_PRESETS } from '../../engine/catalog'
-import { STABILIZE_LEVELS } from '../../engine/retouchCatalog'
+import {
+  AI_REMIX_STYLES,
+  EXPRESSION_PRESETS,
+  MIMIC_MOTION_PRESETS,
+  RELIGHT_PRESETS,
+  STABILIZE_LEVELS,
+  TRANSLATOR_LANGUAGES,
+} from '../../engine/retouchCatalog'
 import { TEXT_EFFECT_PRESETS } from './AssetSidebar'
 import { RetouchPanel } from './RetouchPanel'
 import {
@@ -65,6 +81,11 @@ interface InspectorPanelProps {
   onToggleCompareRetouch?: (val: boolean) => void
   onToggleStabilize?: (clip: Clip, enabled: boolean, level?: StabilizeLevel) => void
   onApplyBeautyToAllClips?: (sourceClip: Clip) => void
+  onReplaceClipFile?: (clipId: string, file: File) => void
+  onToggleClipOverlay?: (clipId: string) => void
+  onExtendClip?: (clipId: string, extraSeconds: number) => void
+  onAutoReframe?: (ratio: AspectRatio) => void
+  onTranslateClip?: (clipId: string, sourceLang: string, targetLang: string) => void
 }
 
 const SliderRow: React.FC<{
@@ -102,6 +123,7 @@ const SliderRow: React.FC<{
     </div>
     <input
       type="range"
+      aria-label={label}
       min={min}
       max={max}
       step={step}
@@ -209,6 +231,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onToggleCompareRetouch,
   onToggleStabilize,
   onApplyBeautyToAllClips,
+  onReplaceClipFile,
+  onToggleClipOverlay,
+  onExtendClip,
+  onAutoReframe,
+  onTranslateClip,
 }) => {
   const isLegacy = uiPrefs?.uiMode === 'legacy'
   const [internalCompareBefore, setInternalCompareBefore] = useState(false)
@@ -233,7 +260,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [trackTargetX, setTrackTargetX] = useState(0)
   const [trackTargetY, setTrackTargetY] = useState(0)
   const [trackBoxSize, setTrackBoxSize] = useState(16)
-  const [smartExpandNote, setSmartExpandNote] = useState(false)
 
   const clipKey = clip ? `${clip.id}:${clip.kind}` : null
   if (clipKey !== prevClipKey) {
@@ -569,6 +595,63 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     <FlipVertical2 className="w-3.5 h-3.5" /> Lật dọc
                   </button>
                 </div>
+
+                {/* Cắt khung (Crop) & Lớp phủ (Overlay) & Thay thế (Replace) */}
+                {(clip.kind === 'video' || clip.kind === 'image') && (
+                  <div className="pt-2.5 border-t space-y-2" style={{ borderColor: 'var(--cc-border)' }}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold flex items-center gap-1">
+                        <Crop className="w-3 h-3 text-[#00C4CC]" /> Cắt khung (Crop)
+                      </span>
+                      {(clip.cropLeft > 0 || clip.cropRight > 0 || clip.cropTop > 0 || clip.cropBottom > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateClip(clip.id, { cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0 })}
+                          className="cursor-pointer text-[10px] text-[#00A8B0] hover:underline"
+                        >
+                          Đặt lại
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <SliderRow label="Cắt trái" value={clip.cropLeft} min={0} max={45} unit="%" onChange={(cropLeft) => onUpdateClip(clip.id, { cropLeft })} />
+                      <SliderRow label="Cắt phải" value={clip.cropRight} min={0} max={45} unit="%" onChange={(cropRight) => onUpdateClip(clip.id, { cropRight })} />
+                      <SliderRow label="Cắt trên" value={clip.cropTop} min={0} max={45} unit="%" onChange={(cropTop) => onUpdateClip(clip.id, { cropTop })} />
+                      <SliderRow label="Cắt dưới" value={clip.cropBottom} min={0} max={45} unit="%" onChange={(cropBottom) => onUpdateClip(clip.id, { cropBottom })} />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      {onReplaceClipFile && (
+                        <label
+                          style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}
+                          className="cursor-pointer py-1.5 px-2 rounded-lg border text-[10px] font-semibold flex items-center justify-center gap-1 hover:border-[#00C4CC]"
+                        >
+                          <RefreshCw className="w-3 h-3 text-[#00C4CC]" /> Thay thế clip
+                          <input
+                            type="file"
+                            accept="video/*,image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0]
+                              if (f) onReplaceClipFile(clip.id, f)
+                              e.target.value = ''
+                            }}
+                          />
+                        </label>
+                      )}
+                      {onToggleClipOverlay && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleClipOverlay(clip.id)}
+                          style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}
+                          className="cursor-pointer py-1.5 px-2 rounded-lg border text-[10px] font-semibold flex items-center justify-center gap-1 hover:border-[#00C4CC]"
+                        >
+                          <Layers className="w-3 h-3 text-indigo-400" />
+                          {project?.tracks.find((t) => t.id === clip.trackId)?.type === 'overlay' ? 'Về Video chính' : 'Chuyển Lớp phủ'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Hòa trộn & Độ mờ */}
@@ -601,6 +684,73 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </select>
                 <SliderRow label="Độ mờ" value={clip.opacity} min={0} max={100} unit="%" keyframeActive={hasKf('opacity')} onKeyframe={() => onToggleKeyframe(clip.id, 'opacity', clip.opacity)} onChange={(opacity) => onUpdateClip(clip.id, { opacity })} />
                 <SliderRow label="Bo góc" value={clip.cornerRadius} min={0} max={50} unit="%" onChange={(cornerRadius) => onUpdateClip(clip.id, { cornerRadius })} />
+
+                {/* Làm mờ chuyển động (Motion Blur) */}
+                {(clip.kind === 'video' || clip.kind === 'image') && (
+                  <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--cc-border)' }}>
+                    <label className="cursor-pointer flex items-center justify-between text-[11px]">
+                      <span className="font-semibold flex items-center gap-1">
+                        <Wind className="w-3 h-3 text-[#00C4CC]" /> Làm mờ chuyển động
+                      </span>
+                      <input
+                        type="checkbox"
+                        aria-label="Bật làm mờ chuyển động"
+                        checked={Boolean(clip.motionBlur?.enabled)}
+                        onChange={(e) =>
+                          onUpdateClip(clip.id, {
+                            motionBlur: {
+                              blur: clip.motionBlur?.blur ?? 55,
+                              blend: clip.motionBlur?.blend ?? 50,
+                              direction: clip.motionBlur?.direction ?? 'both',
+                              enabled: e.target.checked,
+                            },
+                          })
+                        }
+                        className="accent-[#00C4CC]"
+                      />
+                    </label>
+                    {clip.motionBlur?.enabled && (
+                      <div className="space-y-2 p-2 rounded-lg border" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+                        <SliderRow
+                          label="Độ mờ chuyển động"
+                          value={clip.motionBlur.blur}
+                          min={0}
+                          max={100}
+                          unit="%"
+                          onChange={(blur) => onUpdateClip(clip.id, { motionBlur: { ...clip.motionBlur!, blur } })}
+                        />
+                        <SliderRow
+                          label="Pha trộn chuyển động"
+                          value={clip.motionBlur.blend}
+                          min={0}
+                          max={100}
+                          unit="%"
+                          onChange={(blend) => onUpdateClip(clip.id, { motionBlur: { ...clip.motionBlur!, blend } })}
+                        />
+                        <div className="grid grid-cols-3 gap-1">
+                          {([
+                            ['both', 'Cả hai'],
+                            ['forward', 'Tiến'],
+                            ['backward', 'Lùi'],
+                          ] as const).map(([dir, lbl]) => (
+                            <button
+                              key={dir}
+                              type="button"
+                              onClick={() => onUpdateClip(clip.id, { motionBlur: { ...clip.motionBlur!, direction: dir } })}
+                              style={{
+                                borderColor: clip.motionBlur?.direction === dir ? 'var(--cc-accent)' : 'var(--cc-border)',
+                                backgroundColor: clip.motionBlur?.direction === dir ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                              }}
+                              className="cursor-pointer py-1 rounded border text-[10px] font-medium"
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Mặt nạ */}
@@ -884,6 +1034,97 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       }
       return (
         <div className="space-y-4">
+          {/* Đổi nền clip (Change BG sau khi Xóa nền) */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold">Đổi nền clip (Change BG)</span>
+                {!clip.smartCutout && !clip.chromaKey.enabled && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateClip(clip.id, { smartCutout: true })}
+                    className="cursor-pointer text-[10px] text-[#00A8B0] hover:underline"
+                  >
+                    Bật tách nền
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {([
+                  ['none', 'Không'],
+                  ['color', 'Màu'],
+                  ['blur', 'Mờ nền'],
+                  ['image', 'Ảnh'],
+                ] as const).map(([m, lbl]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() =>
+                      onUpdateClip(clip.id, {
+                        changeBg: {
+                          color: clip.changeBg?.color ?? '#0f172a',
+                          blurAmount: clip.changeBg?.blurAmount ?? 45,
+                          imageSrc: clip.changeBg?.imageSrc,
+                          mode: m,
+                        },
+                      })
+                    }
+                    style={{
+                      borderColor: (clip.changeBg?.mode || 'none') === m ? 'var(--cc-accent)' : 'var(--cc-border)',
+                      backgroundColor: (clip.changeBg?.mode || 'none') === m ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                    }}
+                    className="cursor-pointer py-1 rounded-md border text-[10px] font-semibold"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              {clip.changeBg?.mode === 'color' && (
+                <div className="flex items-center justify-between text-[11px]">
+                  <span>Màu nền thay thế</span>
+                  <input
+                    type="color"
+                    aria-label="Màu nền clip"
+                    value={clip.changeBg.color}
+                    onChange={(e) => onUpdateClip(clip.id, { changeBg: { ...clip.changeBg!, color: e.target.value } })}
+                    className="w-8 h-6 bg-transparent cursor-pointer"
+                  />
+                </div>
+              )}
+              {clip.changeBg?.mode === 'blur' && (
+                <SliderRow
+                  label="Độ mờ nền thay thế"
+                  value={clip.changeBg.blurAmount}
+                  min={10}
+                  max={100}
+                  unit="%"
+                  onChange={(blurAmount) => onUpdateClip(clip.id, { changeBg: { ...clip.changeBg!, blurAmount } })}
+                />
+              )}
+              {clip.changeBg?.mode === 'image' && (
+                <label
+                  style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
+                  className="cursor-pointer block w-full py-1.5 px-2 rounded-lg border text-center text-[10px] font-semibold"
+                >
+                  Chọn ảnh nền thay thế
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) {
+                        const url = URL.createObjectURL(f)
+                        onUpdateClip(clip.id, { changeBg: { ...clip.changeBg!, mode: 'image', imageSrc: url } })
+                      }
+                      e.target.value = ''
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
           <div className="p-2 rounded-lg text-[11px]" style={{ backgroundColor: 'var(--cc-surface-muted)', color: 'var(--cc-text-secondary)' }}>
             Phạm vi: Nền khung xuất của dự án (áp dụng quanh ảnh/video không kín khung).
           </div>
@@ -993,6 +1234,574 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             />
           )}
 
+          {/* Chất lượng video / Làm nét HD & AI UHD */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <label className="cursor-pointer flex items-center justify-between text-[11px]">
+                <span className="font-bold">Chất lượng video (HD / UHD)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Bật nâng chất lượng video"
+                  checked={Boolean(clip.videoQuality?.enabled)}
+                  onChange={(e) =>
+                    onUpdateClip(clip.id, {
+                      videoQuality: {
+                        level: clip.videoQuality?.level ?? 'hd',
+                        sharpen: clip.videoQuality?.sharpen ?? 45,
+                        denoise: clip.videoQuality?.denoise ?? 25,
+                        enabled: e.target.checked,
+                      },
+                    })
+                  }
+                  className="accent-[#00C4CC]"
+                />
+              </label>
+              {clip.videoQuality?.enabled && (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-1">
+                    {([
+                      ['hd', 'HD Rõ nét'],
+                      ['uhd', 'AI UHD Siêu nét'],
+                    ] as const).map(([lvl, lbl]) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => onUpdateClip(clip.id, { videoQuality: { ...clip.videoQuality!, level: lvl } })}
+                        style={{
+                          borderColor: clip.videoQuality?.level === lvl ? 'var(--cc-accent)' : 'var(--cc-border)',
+                          backgroundColor: clip.videoQuality?.level === lvl ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                        }}
+                        className="cursor-pointer py-1 rounded-md border text-[10px] font-semibold"
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <SliderRow
+                    label="Độ sắc nét chi tiết"
+                    value={clip.videoQuality.sharpen}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(sharpen) => onUpdateClip(clip.id, { videoQuality: { ...clip.videoQuality!, sharpen } })}
+                  />
+                  <SliderRow
+                    label="Khử nhiễu hình ảnh"
+                    value={clip.videoQuality.denoise}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(denoise) => onUpdateClip(clip.id, { videoQuality: { ...clip.videoQuality!, denoise } })}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Xóa vật thể AI (AI Remove) */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold flex items-center gap-1">
+                  <Eraser className="w-3 h-3 text-[#00C4CC]" /> Xóa vật thể AI
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevRegions = clip.aiRemove?.regions || []
+                    const nextReg = {
+                      id: `rm-${Date.now()}`,
+                      x: 50,
+                      y: 50,
+                      radius: 12,
+                    }
+                    onUpdateClip(clip.id, {
+                      aiRemove: { enabled: true, regions: [...prevRegions, nextReg] },
+                    })
+                  }}
+                  className="cursor-pointer px-2 py-0.5 rounded bg-[#00C4CC] text-white text-[10px] font-semibold"
+                >
+                  + Thêm vùng xóa
+                </button>
+              </div>
+              {(clip.aiRemove?.regions?.length || 0) > 0 && (
+                <div className="space-y-2">
+                  {clip.aiRemove!.regions.map((reg, idx) => (
+                    <div key={reg.id} className="p-1.5 rounded-lg border space-y-1.5" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}>
+                      <div className="flex items-center justify-between text-[10px] font-semibold">
+                        <span>Vùng #{idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = clip.aiRemove!.regions.filter((r) => r.id !== reg.id)
+                            onUpdateClip(clip.id, { aiRemove: { enabled: next.length > 0, regions: next } })
+                          }}
+                          className="cursor-pointer text-rose-500 hover:underline"
+                        >
+                          Xóa
+                        </button>
+                      </div>
+                      <SliderRow
+                        label={`Vị trí X (#${idx + 1})`}
+                        value={reg.x}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(x) =>
+                          onUpdateClip(clip.id, {
+                            aiRemove: {
+                              ...clip.aiRemove!,
+                              regions: clip.aiRemove!.regions.map((r) => (r.id === reg.id ? { ...r, x } : r)),
+                            },
+                          })
+                        }
+                      />
+                      <SliderRow
+                        label={`Vị trí Y (#${idx + 1})`}
+                        value={reg.y}
+                        min={0}
+                        max={100}
+                        unit="%"
+                        onChange={(y) =>
+                          onUpdateClip(clip.id, {
+                            aiRemove: {
+                              ...clip.aiRemove!,
+                              regions: clip.aiRemove!.regions.map((r) => (r.id === reg.id ? { ...r, y } : r)),
+                            },
+                          })
+                        }
+                      />
+                      <SliderRow
+                        label={`Bán kính (#${idx + 1})`}
+                        value={reg.radius}
+                        min={3}
+                        max={35}
+                        unit="%"
+                        onChange={(radius) =>
+                          onUpdateClip(clip.id, {
+                            aiRemove: {
+                              ...clip.aiRemove!,
+                              regions: clip.aiRemove!.regions.map((r) => (r.id === reg.id ? { ...r, radius } : r)),
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Mở rộng khung AI (AI Expand) & Kéo dài clip (AI Extend) */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <label className="cursor-pointer flex items-center justify-between text-[11px]">
+                <span className="font-bold flex items-center gap-1">
+                  <Expand className="w-3 h-3 text-[#00C4CC]" /> Mở rộng khung AI
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label="Bật mở rộng khung AI"
+                  checked={Boolean(clip.aiExpand?.enabled)}
+                  onChange={(e) =>
+                    onUpdateClip(clip.id, {
+                      aiExpand: {
+                        mode: clip.aiExpand?.mode ?? 'blur',
+                        amount: clip.aiExpand?.amount ?? 18,
+                        enabled: e.target.checked,
+                      },
+                    })
+                  }
+                  className="accent-[#00C4CC]"
+                />
+              </label>
+              {clip.aiExpand?.enabled && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-1">
+                    {([
+                      ['blur', 'Mở rộng mờ viền'],
+                      ['mirror', 'Mở rộng phản chiếu'],
+                    ] as const).map(([md, lbl]) => (
+                      <button
+                        key={md}
+                        type="button"
+                        onClick={() => onUpdateClip(clip.id, { aiExpand: { ...clip.aiExpand!, mode: md } })}
+                        style={{
+                          borderColor: clip.aiExpand?.mode === md ? 'var(--cc-accent)' : 'var(--cc-border)',
+                          backgroundColor: clip.aiExpand?.mode === md ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                        }}
+                        className="cursor-pointer py-1 rounded border text-[10px] font-semibold"
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <SliderRow
+                    label="Mức mở rộng viền"
+                    value={clip.aiExpand.amount}
+                    min={0}
+                    max={45}
+                    unit="%"
+                    onChange={(amount) => onUpdateClip(clip.id, { aiExpand: { ...clip.aiExpand!, amount } })}
+                  />
+                </div>
+              )}
+
+              {onExtendClip && (
+                <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--cc-border)' }}>
+                  <div className="text-[11px] font-bold">Kéo dài clip (AI Extend)</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[2, 5, 10].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => onExtendClip(clip.id, sec)}
+                        style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
+                        className="cursor-pointer py-1 rounded-md border text-[10px] font-semibold hover:border-[#00C4CC]"
+                      >
+                        +{sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* AI Remix (Phong cách AI) */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <div className="text-[11px] font-bold">AI Remix (Biến đổi phong cách)</div>
+              <div className="grid grid-cols-2 gap-1">
+                {AI_REMIX_STYLES.map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateClip(clip.id, {
+                        aiRemix: { style: st.id, intensity: clip.aiRemix?.intensity ?? 80 },
+                      })
+                    }
+                    style={{
+                      borderColor: (clip.aiRemix?.style || 'none') === st.id ? 'var(--cc-accent)' : 'var(--cc-border)',
+                      backgroundColor: (clip.aiRemix?.style || 'none') === st.id ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                    }}
+                    className="cursor-pointer px-2 py-1 rounded-md border text-[10px] font-medium flex items-center gap-1.5"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                      style={{ backgroundColor: st.preview === 'transparent' ? 'var(--cc-surface)' : st.preview }}
+                    />
+                    <span className="truncate">{st.label}</span>
+                  </button>
+                ))}
+              </div>
+              {clip.aiRemix && clip.aiRemix.style !== 'none' && (
+                <SliderRow
+                  label="Cường độ AI Remix"
+                  value={clip.aiRemix.intensity}
+                  min={0}
+                  max={100}
+                  unit="%"
+                  onChange={(intensity) => onUpdateClip(clip.id, { aiRemix: { ...clip.aiRemix!, intensity } })}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Giao tiếp mắt, Biểu cảm, Khớp khẩu hình, Bắt chước chuyển động */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <div className="p-2.5 rounded-xl border space-y-2.5" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <div className="text-[11px] font-bold flex items-center gap-1">
+                <Smile className="w-3.5 h-3.5 text-[#00C4CC]" /> Biểu cảm & Ánh nhìn AI
+              </div>
+
+              {/* Eye contact */}
+              <label className="cursor-pointer flex items-center justify-between text-[11px]">
+                <span className="flex items-center gap-1"><Eye className="w-3 h-3" /> Giao tiếp mắt (Eye Contact)</span>
+                <input
+                  type="checkbox"
+                  aria-label="Bật giao tiếp mắt"
+                  checked={Boolean(clip.eyeContact?.enabled)}
+                  onChange={(e) =>
+                    onUpdateClip(clip.id, {
+                      eyeContact: { intensity: clip.eyeContact?.intensity ?? 75, enabled: e.target.checked },
+                    })
+                  }
+                  className="accent-[#00C4CC]"
+                />
+              </label>
+              {clip.eyeContact?.enabled && (
+                <SliderRow
+                  label="Cường độ giao tiếp mắt"
+                  value={clip.eyeContact.intensity}
+                  min={0}
+                  max={100}
+                  unit="%"
+                  onChange={(intensity) => onUpdateClip(clip.id, { eyeContact: { ...clip.eyeContact!, intensity } })}
+                />
+              )}
+
+              {/* Change expressions */}
+              <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--cc-border)' }}>
+                <div className="text-[10px] font-semibold opacity-75">Thay đổi biểu cảm</div>
+                <div className="grid grid-cols-2 gap-1">
+                  {EXPRESSION_PRESETS.map((ex) => (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateClip(clip.id, {
+                          expression: { preset: ex.id, intensity: clip.expression?.intensity ?? 70 },
+                        })
+                      }
+                      style={{
+                        borderColor: (clip.expression?.preset || 'none') === ex.id ? 'var(--cc-accent)' : 'var(--cc-border)',
+                        backgroundColor: (clip.expression?.preset || 'none') === ex.id ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                      }}
+                      className="cursor-pointer py-1 px-1.5 rounded border text-[10px] font-medium"
+                    >
+                      {ex.label}
+                    </button>
+                  ))}
+                </div>
+                {clip.expression && clip.expression.preset !== 'none' && (
+                  <SliderRow
+                    label="Cường độ biểu cảm"
+                    value={clip.expression.intensity}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(intensity) => onUpdateClip(clip.id, { expression: { ...clip.expression!, intensity } })}
+                  />
+                )}
+              </div>
+
+              {/* Mimic motion */}
+              <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--cc-border)' }}>
+                <div className="text-[10px] font-semibold opacity-75">Bắt chước chuyển động</div>
+                <div className="grid grid-cols-2 gap-1">
+                  {MIMIC_MOTION_PRESETS.map((mm) => (
+                    <button
+                      key={mm.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateClip(clip.id, {
+                          mimicMotion: { preset: mm.id, intensity: clip.mimicMotion?.intensity ?? 65 },
+                        })
+                      }
+                      style={{
+                        borderColor: (clip.mimicMotion?.preset || 'none') === mm.id ? 'var(--cc-accent)' : 'var(--cc-border)',
+                        backgroundColor: (clip.mimicMotion?.preset || 'none') === mm.id ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                      }}
+                      className="cursor-pointer py-1 px-1.5 rounded border text-[10px] font-medium"
+                    >
+                      {mm.label}
+                    </button>
+                  ))}
+                </div>
+                {clip.mimicMotion && clip.mimicMotion.preset !== 'none' && (
+                  <SliderRow
+                    label="Cường độ chuyển động"
+                    value={clip.mimicMotion.intensity}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(intensity) => onUpdateClip(clip.id, { mimicMotion: { ...clip.mimicMotion!, intensity } })}
+                  />
+                )}
+              </div>
+
+              {/* Lip sync */}
+              <div className="space-y-1.5 pt-1 border-t" style={{ borderColor: 'var(--cc-border)' }}>
+                <label className="cursor-pointer flex items-center justify-between text-[11px]">
+                  <span className="font-semibold">Khớp khẩu hình (Lip Sync)</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Bật khớp khẩu hình"
+                    checked={Boolean(clip.lipSync?.enabled)}
+                    onChange={(e) =>
+                      onUpdateClip(clip.id, {
+                        lipSync: {
+                          script: clip.lipSync?.script ?? '',
+                          intensity: clip.lipSync?.intensity ?? 75,
+                          enabled: e.target.checked,
+                        },
+                      })
+                    }
+                    className="accent-[#00C4CC]"
+                  />
+                </label>
+                {clip.lipSync?.enabled && (
+                  <div className="space-y-1.5">
+                    <input
+                      type="text"
+                      placeholder="Nhập lời thoại đồng bộ khẩu hình..."
+                      value={clip.lipSync.script}
+                      onChange={(e) => onUpdateClip(clip.id, { lipSync: { ...clip.lipSync!, script: e.target.value } })}
+                      style={{ backgroundColor: 'var(--cc-surface)', borderColor: 'var(--cc-border)' }}
+                      className="w-full px-2 py-1 rounded border text-[11px]"
+                    />
+                    <SliderRow
+                      label="Độ mở khẩu hình"
+                      value={clip.lipSync.intensity}
+                      min={0}
+                      max={100}
+                      unit="%"
+                      onChange={(intensity) => onUpdateClip(clip.id, { lipSync: { ...clip.lipSync!, intensity } })}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Chiếu sáng lại (Relight) */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold flex items-center gap-1">
+                  <Sun className="w-3.5 h-3.5 text-amber-400" /> Chiếu sáng lại (Relight)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {RELIGHT_PRESETS.map((rl) => (
+                  <button
+                    key={rl.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateClip(clip.id, {
+                        relight: {
+                          enabled: rl.id !== 'none',
+                          preset: rl.id,
+                          intensity: clip.relight?.intensity ?? 65,
+                          angle: clip.relight?.angle ?? 35,
+                        },
+                      })
+                    }
+                    style={{
+                      borderColor: (clip.relight?.preset || 'none') === rl.id ? 'var(--cc-accent)' : 'var(--cc-border)',
+                      backgroundColor: (clip.relight?.preset || 'none') === rl.id ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                    }}
+                    className="cursor-pointer px-2 py-1 rounded-md border text-[10px] font-medium flex items-center gap-1.5"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                      style={{ backgroundColor: rl.color === 'transparent' ? 'var(--cc-surface)' : rl.color }}
+                    />
+                    <span className="truncate">{rl.label}</span>
+                  </button>
+                ))}
+              </div>
+              {clip.relight?.enabled && clip.relight.preset !== 'none' && (
+                <div className="space-y-1.5">
+                  <SliderRow
+                    label="Cường độ ánh sáng"
+                    value={clip.relight.intensity}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(intensity) => onUpdateClip(clip.id, { relight: { ...clip.relight!, intensity } })}
+                  />
+                  <SliderRow
+                    label="Góc nguồn sáng"
+                    value={clip.relight.angle}
+                    min={-180}
+                    max={180}
+                    unit="°"
+                    onChange={(angle) => onUpdateClip(clip.id, { relight: { ...clip.relight!, angle } })}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tự động căn khung (Auto Reframe) */}
+          {onAutoReframe && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <div className="text-[11px] font-bold">Tự động căn khung (Auto Reframe)</div>
+              <div className="grid grid-cols-4 gap-1">
+                {(['9:16', '1:1', '16:9', '4:5'] as AspectRatio[]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => onAutoReframe(r)}
+                    style={{
+                      borderColor: project?.aspectRatio === r ? 'var(--cc-accent)' : 'var(--cc-border)',
+                      backgroundColor: project?.aspectRatio === r ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                    }}
+                    className="cursor-pointer py-1 rounded border text-[10px] font-semibold"
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Dịch video (Video Translator) */}
+          {onTranslateClip && (
+            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+              <div className="text-[11px] font-bold flex items-center gap-1">
+                <Languages className="w-3.5 h-3.5 text-[#00C4CC]" /> Dịch video (Video Translator)
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                <select
+                  aria-label="Ngôn ngữ gốc"
+                  value={clip.videoTranslator?.sourceLang || 'vi'}
+                  onChange={(e) =>
+                    onUpdateClip(clip.id, {
+                      videoTranslator: {
+                        enabled: clip.videoTranslator?.enabled ?? false,
+                        sourceLang: e.target.value,
+                        targetLang: clip.videoTranslator?.targetLang ?? 'en',
+                      },
+                    })
+                  }
+                  style={{ backgroundColor: 'var(--cc-surface)', borderColor: 'var(--cc-border)' }}
+                  className="px-1.5 py-1 rounded border"
+                >
+                  {TRANSLATOR_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>{l.label}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Ngôn ngữ đích"
+                  value={clip.videoTranslator?.targetLang || 'en'}
+                  onChange={(e) =>
+                    onUpdateClip(clip.id, {
+                      videoTranslator: {
+                        enabled: clip.videoTranslator?.enabled ?? false,
+                        sourceLang: clip.videoTranslator?.sourceLang ?? 'vi',
+                        targetLang: e.target.value,
+                      },
+                    })
+                  }
+                  style={{ backgroundColor: 'var(--cc-surface)', borderColor: 'var(--cc-border)' }}
+                  className="px-1.5 py-1 rounded border"
+                >
+                  {TRANSLATOR_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>{l.label}</option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onTranslateClip(
+                    clip.id,
+                    clip.videoTranslator?.sourceLang || 'vi',
+                    clip.videoTranslator?.targetLang || 'en'
+                  )
+                }
+                className="cursor-pointer w-full py-1.5 rounded-lg bg-[#00C4CC] text-white text-[11px] font-semibold"
+              >
+                Dịch phụ đề & lời thoại
+              </button>
+            </div>
+          )}
+
           {/* Xóa nền: Tách chủ thể vs Lọc phông màu */}
           <div className="p-2.5 rounded-xl border space-y-2.5" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
             <div className="text-[11px] font-bold">Xóa nền</div>
@@ -1065,27 +1874,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 Hủy
               </button>
             </div>
-          </div>
-
-          {/* Mở rộng bằng AI (P2 honest capability) */}
-          <div className="p-2.5 rounded-xl border space-y-1.5" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold">Mở rộng bằng AI</span>
-              <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 font-semibold">Cần dịch vụ</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setSmartExpandNote((v) => !v)}
-              style={{ borderColor: 'var(--cc-border)' }}
-              className="cursor-pointer w-full py-1.5 rounded-lg border text-[11px] font-medium hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              Mở rộng khung ảnh
-            </button>
-            {smartExpandNote && (
-              <div className="text-[10px] opacity-75 leading-relaxed">
-                Tính năng mở rộng sinh ảnh AI cần kết nối mô hình tạo sinh ngoài; hiện không tự tạo kết quả giả trên trình duyệt.
-              </div>
-            )}
           </div>
         </div>
       )
@@ -1204,6 +1992,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <span>Tách giọng nói</span>
             <input type="checkbox" checked={clip.voiceIsolation} onChange={(e) => onUpdateClip(clip.id, { voiceIsolation: e.target.checked })} className="accent-[#00C4CC]" />
           </label>
+          <SliderRow
+            label="Tăng cường giọng nói"
+            value={clip.enhanceVoice ?? 0}
+            min={0}
+            max={100}
+            unit="%"
+            onChange={(enhanceVoice) => onUpdateClip(clip.id, { enhanceVoice })}
+          />
           {onAnalyzeClipBeats && (
             <button
               type="button"

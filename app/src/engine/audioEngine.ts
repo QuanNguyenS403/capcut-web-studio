@@ -511,6 +511,21 @@ export async function renderTimelineAudioWav(
       tail = bp
     }
 
+    if ((clip.enhanceVoice ?? 0) > 0) {
+      const amt = Math.max(0, Math.min(1, (clip.enhanceVoice ?? 0) / 100))
+      const hp = offline.createBiquadFilter()
+      hp.type = 'highpass'
+      hp.frequency.value = 85
+      const presence = offline.createBiquadFilter()
+      presence.type = 'peaking'
+      presence.frequency.value = 2600
+      presence.Q.value = 1.1
+      presence.gain.value = 2 + amt * 5.5
+      tail.connect(hp)
+      hp.connect(presence)
+      tail = presence
+    }
+
     if (clip.audioEffect === 'telephone') {
       const bp = offline.createBiquadFilter()
       bp.type = 'bandpass'

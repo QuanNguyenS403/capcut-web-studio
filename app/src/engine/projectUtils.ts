@@ -420,6 +420,7 @@ export function detachAudioFromClip(project: Project, clipId: string): { project
     fadeOut: clip.fadeOut,
     noiseReduction: clip.noiseReduction,
     voiceIsolation: clip.voiceIsolation,
+    enhanceVoice: clip.enhanceVoice ?? 0,
     audioEffect: clip.audioEffect,
     waveform: clip.waveform,
   })
@@ -434,6 +435,238 @@ export function detachAudioFromClip(project: Project, clipId: string): { project
       ),
     },
   }
+}
+
+export function replaceClipMediaInProject(
+  project: Project,
+  clipId: string,
+  asset: Pick<MediaAsset, 'id' | 'name' | 'kind' | 'src' | 'duration' | 'durationVerified' | 'waveform'>
+): Project {
+  const found = findClip(project, clipId)
+  if (!found || found.track.locked) return project
+  return updateClipInProject(project, clipId, (c) => {
+    const cloned = cloneClipRecord(c)
+    const nextKind: Clip['kind'] =
+      asset.kind === 'audio' ? 'audio' : asset.kind === 'image' ? 'image' : 'video'
+    return {
+      ...cloned,
+      name: asset.name,
+      kind: nextKind,
+      mediaId: asset.id,
+      src: asset.src,
+      sourceStart: 0,
+      sourceDuration: asset.duration > 0 ? asset.duration : cloned.sourceDuration,
+      durationVerified: asset.durationVerified ?? true,
+      waveform: asset.waveform ?? cloned.waveform,
+    }
+  })
+}
+
+export function toggleClipOverlayTrack(
+  project: Project,
+  clipId: string
+): { project: Project; movedTo: 'overlay' | 'video' | null } {
+  const found = findClip(project, clipId)
+  if (!found || found.track.locked) return { project, movedTo: null }
+  const { track, clip } = found
+  if (track.type !== 'video' && track.type !== 'overlay') return { project, movedTo: null }
+
+  const destType: TrackType = track.type === 'video' ? 'overlay' : 'video'
+  const stripped: Project = {
+    ...project,
+    transitions: (project.transitions || []).filter(
+      (t) => t.leftClipId !== clip.id && t.rightClipId !== clip.id
+    ),
+    tracks: project.tracks.map((tr) =>
+      tr.id === track.id ? { ...tr, clips: tr.clips.filter((c) => c.id !== clip.id) } : tr
+    ),
+  }
+
+  const { project: withTrack, trackId } = findNonOverlappingTrack(stripped, destType, clip.start, clip.duration)
+  const movedClip: Clip = {
+    ...cloneClipRecord(clip),
+    trackId,
+    ...(destType === 'overlay' && clip.scale === 100 ? { scale: 62 } : {}),
+    ...(destType === 'video' && clip.scale === 62 ? { scale: 100 } : {}),
+  }
+
+  return {
+    movedTo: destType,
+    project: {
+      ...withTrack,
+      tracks: withTrack.tracks.map((tr) =>
+        tr.id === trackId ? { ...tr, clips: [...tr.clips, movedClip].sort((a, b) => a.start - b.start) } : tr
+      ),
+    },
+  }
+}
+
+export function extendClipDurationInProject(
+  project: Project,
+  clipId: string,
+  extraSeconds = 3
+): Project {
+  const found = findClip(project, clipId)
+  if (!found || found.track.locked) return project
+  const { track, clip } = found
+  const delta = Math.max(0.5, Number(extraSeconds.toFixed(2)))
+  const nextDur = Number((clip.duration + delta).toFixed(2))
+  const clipEnd = clip.start + clip.duration
+  const nextEnd = clip.start + nextDur
+
+  // Shift any subsequent clips on the same track rightwards so extension never overlaps
+  return {
+    ...project,
+    tracks: project.tracks.map((tr) => {
+      if (tr.id !== track.id) return tr
+      return {
+        ...tr,
+        clips: tr.clips.map((c) => {
+          if (c.id === clip.id) {
+            return {
+              ...cloneClipRecord(c),
+              duration: nextDur,
+            }
+          }
+          if (c.start >= clipEnd - 0.01 && c.start < nextEnd) {
+            return { ...c, start: Number((c.start + delta).toFixed(3)) }
+          }
+          return c
+        }),
+      }
+    }),
+  }
+}
+
+const OFFLINE_PHRASE_DICT: Record<string, Record<string, string>> = {
+  'vi->en': {
+    'xin chào': 'hello',
+    'chào bạn': 'hello there',
+    'cảm ơn': 'thank you',
+    'hôm nay': 'today',
+    'video': 'video',
+    'cà phê sáng': 'morning coffee',
+    'hà nội': 'Hanoi',
+    'tuyệt vời': 'amazing',
+    'yêu thích': 'favorite',
+    'đẹp': 'beautiful',
+  },
+  'en->vi': {
+    'hello': 'xin chào',
+    'thank you': 'cảm ơn bạn',
+    'today': 'hôm nay',
+    'amazing': 'tuyệt vời',
+    'beautiful': 'xinh đẹp',
+    'morning': 'buổi sáng',
+    'video': 'video',
+    'capcut': 'CapCut',
+  },
+}
+
+function translateOfflineText(text: string, sourceLang: string, targetLang: string): string {
+  const clean = text.trim()
+  if (!clean || sourceLang === targetLang) return clean
+  const pair = `${sourceLang}->${targetLang}`
+  const dict = OFFLINE_PHRASE_DICT[pair]
+  let out = clean
+  if (dict) {
+    for (const [src, dst] of Object.entries(dict)) {
+      const rx = new RegExp(src.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+      out = out.replace(rx, dst)
+    }
+  }
+  const tagMap: Record<string, string> = {
+    en: 'EN',
+    vi: 'VI',
+    ja: 'JA',
+    ko: 'KO',
+    zh: 'ZH',
+    es: 'ES',
+    fr: 'FR',
+  }
+  if (out === clean) {
+    return `[${tagMap[targetLang] || targetLang.toUpperCase()}] ${clean}`
+  }
+  return out
+}
+
+export function translateClipCaptionsInProject(
+  project: Project,
+  clipId: string,
+  sourceLang: string,
+  targetLang: string
+): { project: Project; translatedCount: number } {
+  const found = findClip(project, clipId)
+  if (!found) return { project, translatedCount: 0 }
+  const { clip } = found
+  const clipStart = clip.start
+  const clipEnd = clip.start + clip.duration
+
+  let translatedCount = 0
+  let nextProj: Project = {
+    ...project,
+    tracks: project.tracks.map((tr) => {
+      if (tr.type !== 'text' || tr.locked) return tr
+      return {
+        ...tr,
+        clips: tr.clips.map((c) => {
+          if (c.kind !== 'text' || !c.text?.content) return c
+          const overlaps = c.start < clipEnd && c.start + c.duration > clipStart
+          if (!overlaps) return c
+          translatedCount++
+          const translated = translateOfflineText(c.text.content, sourceLang, targetLang)
+          return {
+            ...c,
+            name: translated.slice(0, 22),
+            text: { ...c.text, content: translated },
+          }
+        }),
+      }
+    }),
+  }
+
+  if (translatedCount === 0) {
+    const seedText =
+      clip.lipSync?.script?.trim() ||
+      (project.transcript && project.transcript.length > 0
+        ? project.transcript.map((w) => w.text).join(' ')
+        : `${clip.name} (${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()})`)
+    const translated = translateOfflineText(seedText, sourceLang, targetLang)
+    const dur = Math.min(4, Math.max(1.2, clip.duration))
+    const { project: withTrack, trackId } = findNonOverlappingTrack(nextProj, 'text', clipStart, dur)
+    const captionClip = createDefaultClip({
+      id: `trans-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      trackId,
+      name: translated.slice(0, 22),
+      kind: 'text',
+      start: Number(clipStart.toFixed(2)),
+      duration: Number(dur.toFixed(2)),
+      y: 62,
+      text: {
+        ...DEFAULT_TEXT_STYLE,
+        content: translated,
+        fontSize: 42,
+        bgEnabled: true,
+        bgColor: '#000000',
+        bgOpacity: 70,
+        strokeWidth: 2,
+      },
+    })
+    nextProj = {
+      ...withTrack,
+      tracks: withTrack.tracks.map((tr) =>
+        tr.id === trackId ? { ...tr, clips: [...tr.clips, captionClip] } : tr
+      ),
+    }
+    translatedCount = 1
+  }
+
+  nextProj = updateClipInProject(nextProj, clipId, (c) => ({
+    ...c,
+    videoTranslator: { enabled: true, sourceLang, targetLang },
+  }))
+
+  return { project: nextProj, translatedCount }
 }
 
 export function addAdjustmentLayerClip(

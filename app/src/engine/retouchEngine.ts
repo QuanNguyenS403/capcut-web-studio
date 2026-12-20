@@ -1466,16 +1466,134 @@ export function applyReshapeAndBodyWarpToImageData(
   }
 }
 
+export function applyEyeContactAndExpression(
+  imgData: { data: Uint8ClampedArray; width: number; height: number },
+  kw: number,
+  kh: number,
+  clip: Clip,
+  faces: FaceLandmarks[],
+  timeSec = 0
+): void {
+  const data = imgData.data
+  const eyeOn = Boolean(clip.eyeContact?.enabled && (clip.eyeContact.intensity ?? 0) > 0)
+  const expr = clip.expression
+  const exprOn = Boolean(expr && expr.preset !== 'none' && (expr.intensity ?? 0) > 0)
+  const lipOn = Boolean(clip.lipSync?.enabled && (clip.lipSync.intensity ?? 0) > 0)
+  if (!eyeOn && !exprOn && !lipOn) return
+
+  const targetFaces = selectTargetFaces(faces, clip.retouchTarget)
+
+  for (const face of targetFaces) {
+    // 1. Eye contact: sharpen & recenter iris contrast cleanly inside sclera bounds
+    if (eyeOn) {
+      const k = clamp((clip.eyeContact!.intensity || 0) / 100, 0, 1) * 0.45
+      const rEye = Math.max(3, face.box.w * 0.055)
+      for (const eye of [face.leftEye, face.rightEye]) {
+        const y0 = Math.max(0, Math.floor(eye.y - rEye))
+        const y1 = Math.min(kh - 1, Math.ceil(eye.y + rEye))
+        const x0 = Math.max(0, Math.floor(eye.x - rEye * 1.4))
+        const x1 = Math.min(kw - 1, Math.ceil(eye.x + rEye * 1.4))
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const dx = (x - eye.x) / (rEye * 0.65)
+            const dy = (y - eye.y) / (rEye * 0.65)
+            const d2 = dx * dx + dy * dy
+            if (d2 <= 1) {
+              // Deepen centered pupil/iris ring so gaze focuses directly on camera lens
+              const w = Math.exp(-d2 * 2.4) * k
+              const p = (y * kw + x) * 4
+              data[p] = clamp(Math.round(data[p] * (1 - w * 0.45)), 0, 255)
+              data[p + 1] = clamp(Math.round(data[p + 1] * (1 - w * 0.45)), 0, 255)
+              data[p + 2] = clamp(Math.round(data[p + 2] * (1 - w * 0.45)), 0, 255)
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Expression & Lip Sync subtle geometric landmark modulation
+    const mouthPulse = lipOn
+      ? (0.5 + 0.5 * Math.sin(timeSec * 14 + (clip.lipSync?.script?.length || 3))) *
+        clamp((clip.lipSync?.intensity || 0) / 100, 0, 1)
+      : 0
+
+    if (exprOn || mouthPulse > 0) {
+      const ek = exprOn ? clamp((expr!.intensity || 0) / 100, 0, 1) : 0
+      const preset = expr?.preset || 'none'
+      const mRad = Math.max(8, face.box.w * 0.22)
+      const y0 = Math.max(0, Math.floor(face.mouthCenter.y - mRad * 0.9))
+      const y1 = Math.min(kh - 1, Math.ceil(face.mouthCenter.y + mRad * 0.9))
+      const x0 = Math.max(0, Math.floor(face.mouthCenter.x - mRad * 1.4))
+      const x1 = Math.min(kw - 1, Math.ceil(face.mouthCenter.x + mRad * 1.4))
+      const src = new Uint8ClampedArray(data)
+
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const dx = (x - face.mouthCenter.x) / (mRad * 1.25)
+          const dy = (y - face.mouthCenter.y) / (mRad * 0.75)
+          const r2 = dx * dx + dy * dy
+          if (r2 >= 1) continue
+          const falloff = (1 - r2) * (1 - r2)
+          let ux = 0
+          let uy = 0
+          if (preset === 'smile') {
+            uy += Math.abs(dx) * ek * falloff * face.box.h * 0.045
+          } else if (preset === 'surprised') {
+            uy += (y < face.mouthCenter.y ? 1 : -1) * ek * falloff * face.box.h * 0.035
+          } else if (preset === 'cool') {
+            ux -= dx * ek * falloff * face.box.w * 0.025
+          }
+          if (mouthPulse > 0) {
+            uy += (y < face.mouthCenter.y ? 1 : -1) * mouthPulse * falloff * face.box.h * 0.04
+          }
+          const sx = clamp(x + ux, 0, kw - 1)
+          const sy = clamp(y + uy, 0, kh - 1)
+          const sp = (Math.round(sy) * kw + Math.round(sx)) * 4
+          const dp = (y * kw + x) * 4
+          data[dp] = src[sp]
+          data[dp + 1] = src[sp + 1]
+          data[dp + 2] = src[sp + 2]
+        }
+      }
+
+      if (preset === 'wink' && ek > 0.05) {
+        const winkR = Math.max(4, face.box.w * 0.08)
+        const wy0 = Math.max(0, Math.floor(face.rightEye.y - winkR))
+        const wy1 = Math.min(kh - 1, Math.ceil(face.rightEye.y + winkR))
+        const wx0 = Math.max(0, Math.floor(face.rightEye.x - winkR * 1.4))
+        const wx1 = Math.min(kw - 1, Math.ceil(face.rightEye.x + winkR * 1.4))
+        for (let y = wy0; y <= wy1; y++) {
+          for (let x = wx0; x <= wx1; x++) {
+            const dx = (x - face.rightEye.x) / (winkR * 1.3)
+            const dy = (y - face.rightEye.y) / winkR
+            if (dx * dx + dy * dy < 1) {
+              const w = (1 - (dx * dx + dy * dy)) * ek * 0.65
+              const p = (y * kw + x) * 4
+              const sy = clamp(Math.round(face.rightEye.y - winkR * 0.55), 0, kh - 1)
+              const sp = (sy * kw + x) * 4
+              data[p] = Math.round(data[p] * (1 - w) + src[sp] * w)
+              data[p + 1] = Math.round(data[p + 1] * (1 - w) + src[sp + 1] * w)
+              data[p + 2] = Math.round(data[p + 2] * (1 - w) + src[sp + 2] * w)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 export function processBeautyImageData(
   imgData: { data: Uint8ClampedArray; width: number; height: number },
   kw: number,
   kh: number,
   clip: Clip,
-  frameBucket = 0
+  frameBucket = 0,
+  timeSec = 0
 ): FaceLandmarks[] {
   const cacheKey = getLandmarkCacheKey(clip, frameBucket, kw, kh)
   const { faces, skinMask, skinRatio } = detectFacesInImageData(imgData, kw, kh, cacheKey)
   applyRetouchAndMakeupToImageData(imgData, kw, kh, clip, faces, skinMask, skinRatio)
   applyReshapeAndBodyWarpToImageData(imgData, kw, kh, clip, faces)
+  applyEyeContactAndExpression(imgData, kw, kh, clip, faces, timeSec)
   return faces
 }

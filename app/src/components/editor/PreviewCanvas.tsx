@@ -275,6 +275,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           a.addEventListener('durationchange', notifyAudioMeta)
           mediaCache.audios.set(clip.src, a)
         }
+        if (clip.changeBg?.mode === 'image' && clip.changeBg.imageSrc && !mediaCache.images.has(clip.changeBg.imageSrc)) {
+          const bgResolved = resolveFastMediaSrc(clip.changeBg.imageSrc)
+          const bgImg = new Image()
+          if (!bgResolved.startsWith('blob:') && !bgResolved.startsWith('data:')) bgImg.crossOrigin = 'anonymous'
+          bgImg.src = bgResolved
+          bgImg.onload = redrawNow
+          mediaCache.images.set(clip.changeBg.imageSrc, bgImg)
+        }
       }
     }
   }, [project.tracks, mediaCache])

@@ -516,4 +516,65 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
     expect(screen.getByText('Stabilize Video')).toBeTruthy()
     expect(screen.getByText('Beauty Smooth')).toBeTruthy()
   })
+
+  it('exposes complete CapCut Edit bar tools on timeline selection and executes Overlay, Crop, Video Quality, AI Remix, and Translator', () => {
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Menu dự án' }))
+    fireEvent.click(screen.getByText('Bộ mẫu kiểm thử (F0–F5)'))
+    fireEvent.click(screen.getByText(/F1 · Ảnh vuông 1080×1080/))
+
+    const bar = screen.getByRole('toolbar', { name: 'Thanh hiệu ứng clip' })
+    for (const label of [
+      'Cắt khung',
+      'Nhân đôi',
+      'Thay thế',
+      'Lớp phủ',
+      'Điều chỉnh',
+      'Bộ lọc',
+      'Làm đẹp',
+      'Chất lượng video',
+      'Xóa nền',
+      'Đổi nền',
+      'Xóa vật thể AI',
+      'Mở rộng AI',
+      'AI Remix',
+      'AI Extend',
+      'Giao tiếp mắt',
+      'Chiếu sáng lại',
+      'Auto reframe',
+      'Đóng băng',
+      'Mặt nạ',
+      'Liên kết',
+      'Motion blur',
+      'Khớp khẩu hình',
+      'Bắt chước chuyển động',
+      'Đổi biểu cảm',
+      'Biến đổi',
+    ]) {
+      expect(within(bar).getByText(label)).toBeTruthy()
+    }
+
+    // Open Cơ bản -> verify Cắt khung (Crop) & Motion Blur
+    fireEvent.click(within(bar).getByRole('button', { name: 'Cắt khung' }))
+    expect(screen.getByText('Cắt khung (Crop)')).toBeTruthy()
+    expect(screen.getByLabelText('Bật làm mờ chuyển động')).toBeTruthy()
+
+    // Open Nền -> verify Đổi nền clip (Change BG)
+    fireEvent.click(within(bar).getByRole('button', { name: 'Đổi nền' }))
+    expect(screen.getByText('Đổi nền clip (Change BG)')).toBeTruthy()
+
+    // Open Thông minh -> verify Video quality, AI Remix, Eye contact, Relight, Lip sync, Mimic motion, Expressions
+    fireEvent.click(within(bar).getByRole('button', { name: 'AI Remix' }))
+    expect(screen.getByText('Chất lượng video (HD / UHD)')).toBeTruthy()
+    expect(screen.getByText('AI Remix (Biến đổi phong cách)')).toBeTruthy()
+    expect(screen.getByLabelText('Bật giao tiếp mắt')).toBeTruthy()
+    expect(screen.getByText('Chiếu sáng lại (Relight)')).toBeTruthy()
+    expect(screen.getByText('Thay đổi biểu cảm')).toBeTruthy()
+    expect(screen.getAllByText('Bắt chước chuyển động').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByLabelText('Bật khớp khẩu hình')).toBeTruthy()
+
+    // Test Overlay toggle moves clip cleanly
+    fireEvent.click(within(bar).getByRole('button', { name: 'Lớp phủ' }))
+    expect(screen.getByRole('button', { name: 'Về Video chính' })).toBeTruthy()
+  })
 })

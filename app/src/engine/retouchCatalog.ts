@@ -3,8 +3,12 @@ import {
   DEFAULT_RESHAPE_CONFIG,
   DEFAULT_RETOUCH_BODY,
   DEFAULT_RETOUCH_FACE,
+  type AiRemixStyle,
   type Clip,
+  type ExpressionPreset,
   type MakeupConfig,
+  type MimicMotionPreset,
+  type RelightPreset,
   type ReshapeConfig,
   type RetouchBodyConfig,
   type RetouchFaceConfig,
@@ -363,6 +367,51 @@ export const STABILIZE_LEVELS: { id: StabilizeLevel; label: string; desc: string
   { id: 'most_stable', label: 'Ổn định nhất', desc: 'Chống rung tối đa, tự thu phóng gọn viền' },
 ]
 
+export const AI_REMIX_STYLES: { id: AiRemixStyle; label: string; preview: string }[] = [
+  { id: 'none', label: 'Gốc', preview: 'transparent' },
+  { id: 'anime', label: 'Anime', preview: '#f472b6' },
+  { id: 'oil', label: 'Sơn dầu', preview: '#f59e0b' },
+  { id: 'sketch', label: 'Phác thảo', preview: '#94a3b8' },
+  { id: 'cyberpunk', label: 'Cyberpunk', preview: '#06b6d4' },
+  { id: 'popart', label: 'Pop Art', preview: '#ec4899' },
+  { id: 'pixel', label: 'Pixel Art', preview: '#8b5cf6' },
+]
+
+export const RELIGHT_PRESETS: { id: RelightPreset; label: string; color: string }[] = [
+  { id: 'none', label: 'Không', color: 'transparent' },
+  { id: 'warm-sunset', label: 'Hoàng hôn ấm', color: '#fb923c' },
+  { id: 'studio-key', label: 'Ánh sáng Studio', color: '#fef3c7' },
+  { id: 'neon-cyan', label: 'Neon Cyan', color: '#22d3ee' },
+  { id: 'rim-pink', label: 'Viền hồng Rim', color: '#f472b6' },
+  { id: 'soft-fill', label: 'Bù sáng dịu', color: '#e2e8f0' },
+]
+
+export const MIMIC_MOTION_PRESETS: { id: MimicMotionPreset; label: string }[] = [
+  { id: 'none', label: 'Không' },
+  { id: 'nod', label: 'Gật đầu nhẹ' },
+  { id: 'sway', label: 'Đung đưa' },
+  { id: 'bounce', label: 'Nhún nhịp' },
+  { id: 'tilt', label: 'Nghiêng đầu' },
+]
+
+export const EXPRESSION_PRESETS: { id: ExpressionPreset; label: string }[] = [
+  { id: 'none', label: 'Gốc' },
+  { id: 'smile', label: 'Cười rạng rỡ' },
+  { id: 'surprised', label: 'Ngạc nhiên' },
+  { id: 'wink', label: 'Nháy mắt' },
+  { id: 'cool', label: 'Lạnh lùng' },
+]
+
+export const TRANSLATOR_LANGUAGES: { code: string; label: string }[] = [
+  { code: 'vi', label: 'Tiếng Việt' },
+  { code: 'en', label: 'English' },
+  { code: 'zh', label: '中文' },
+  { code: 'ja', label: '日本語' },
+  { code: 'ko', label: '한국어' },
+  { code: 'es', label: 'Español' },
+  { code: 'fr', label: 'Français' },
+]
+
 export function hasActiveRetouchFace(clip: Clip): boolean {
   const r = clip.retouch
   if (!r) return clip.beautySmooth > 0
@@ -410,8 +459,22 @@ export function hasActiveBody(clip: Clip): boolean {
   return Object.values(b).some((v) => v !== 0)
 }
 
+export function hasFaceExpressionOrEyeEffect(clip: Clip): boolean {
+  return Boolean(
+    (clip.eyeContact?.enabled && clip.eyeContact.intensity > 0) ||
+      (clip.expression?.preset && clip.expression.preset !== 'none' && clip.expression.intensity > 0) ||
+      (clip.lipSync?.enabled && clip.lipSync.intensity > 0)
+  )
+}
+
 export function hasAnyBeautyEffect(clip: Clip): boolean {
-  return hasActiveRetouchFace(clip) || hasActiveMakeup(clip) || hasActiveReshape(clip) || hasActiveBody(clip)
+  return (
+    hasActiveRetouchFace(clip) ||
+    hasActiveMakeup(clip) ||
+    hasActiveReshape(clip) ||
+    hasActiveBody(clip) ||
+    hasFaceExpressionOrEyeEffect(clip)
+  )
 }
 
 export function createResetBeautyPatch(): Pick<
@@ -436,5 +499,8 @@ export function getBeautySignature(clip: Clip): string {
     m: clip.makeup,
     rs: clip.reshape,
     b: clip.retouchBody,
+    ec: clip.eyeContact,
+    ex: clip.expression,
+    ls: clip.lipSync,
   })
 }
