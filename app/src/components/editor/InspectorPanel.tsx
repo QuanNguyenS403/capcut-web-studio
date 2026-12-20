@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Activity,
   AudioWaveform,
@@ -67,6 +67,7 @@ interface InspectorPanelProps {
   trackingBusy?: boolean
   embedded?: boolean
   activeGroup?: CapCutPropertyGroup | null
+  focusToolId?: string | null
   onChangeActiveGroup?: (group: CapCutPropertyGroup | null) => void
   onBeginUndoStep?: () => void
   onUpdateClip: (clipId: string, patch: Partial<Clip>) => void
@@ -217,6 +218,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   trackingBusy = false,
   embedded = false,
   activeGroup: controlledGroup,
+  focusToolId,
   onChangeActiveGroup,
   onBeginUndoStep,
   onUpdateClip,
@@ -260,6 +262,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [trackTargetX, setTrackTargetX] = useState(0)
   const [trackTargetY, setTrackTargetY] = useState(0)
   const [trackBoxSize, setTrackBoxSize] = useState(16)
+  const scrollBodyRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!focusToolId || !scrollBodyRef.current) return
+    const timer = requestAnimationFrame(() => {
+      const target = scrollBodyRef.current?.querySelector(`[data-tool-id="${focusToolId}"]`) as HTMLElement | null
+      if (target && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }
+    })
+    return () => cancelAnimationFrame(timer)
+  }, [focusToolId, activeGroup])
 
   const clipKey = clip ? `${clip.id}:${clip.kind}` : null
   if (clipKey !== prevClipKey) {
@@ -599,7 +613,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
                 {/* Cắt khung (Crop) & Lớp phủ (Overlay) & Thay thế (Replace) */}
                 {(clip.kind === 'video' || clip.kind === 'image') && (
-                  <div className="pt-2.5 border-t space-y-2" style={{ borderColor: 'var(--cc-border)' }}>
+                  <div data-tool-id="crop" className="pt-2.5 border-t space-y-2" style={{ borderColor: 'var(--cc-border)' }}>
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold flex items-center gap-1">
                         <Crop className="w-3 h-3 text-[#00C4CC]" /> Cắt khung (Crop)
@@ -1237,7 +1251,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           {/* Chất lượng video / Làm nét HD & AI UHD */}
           {(clip.kind === 'video' || clip.kind === 'image') && (
-            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+            <div data-tool-id="video-quality" className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
               <label className="cursor-pointer flex items-center justify-between text-[11px]">
                 <span className="font-bold">Chất lượng video (HD / UHD)</span>
                 <input
@@ -1472,7 +1486,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           {/* AI Remix (Phong cách AI) */}
           {(clip.kind === 'video' || clip.kind === 'image') && (
-            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+            <div data-tool-id="ai-remix" className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
               <div className="text-[11px] font-bold">AI Remix (Biến đổi phong cách)</div>
               <div className="grid grid-cols-2 gap-1">
                 {AI_REMIX_STYLES.map((st) => (
@@ -1513,7 +1527,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           {/* Giao tiếp mắt, Biểu cảm, Khớp khẩu hình, Bắt chước chuyển động */}
           {(clip.kind === 'video' || clip.kind === 'image') && (
-            <div className="p-2.5 rounded-xl border space-y-2.5" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+            <div data-tool-id="eye-contact" className="p-2.5 rounded-xl border space-y-2.5" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
               <div className="text-[11px] font-bold flex items-center gap-1">
                 <Smile className="w-3.5 h-3.5 text-[#00C4CC]" /> Biểu cảm & Ánh nhìn AI
               </div>
@@ -1660,7 +1674,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           {/* Chiếu sáng lại (Relight) */}
           {(clip.kind === 'video' || clip.kind === 'image') && (
-            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+            <div data-tool-id="relight" className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold flex items-center gap-1">
                   <Sun className="w-3.5 h-3.5 text-amber-400" /> Chiếu sáng lại (Relight)
@@ -1720,7 +1734,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
           {/* Tự động căn khung (Auto Reframe) */}
           {onAutoReframe && (
-            <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+            <div data-tool-id="auto-reframe" className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
               <div className="text-[11px] font-bold">Tự động căn khung (Auto Reframe)</div>
               <div className="grid grid-cols-4 gap-1">
                 {(['9:16', '1:1', '16:9', '4:5'] as AspectRatio[]).map((r) => (
@@ -2194,7 +2208,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
           ))}
         </div>
-        <div className="flex-1 overflow-y-auto p-3">{renderDrawerBody()}</div>
+        <div ref={scrollBodyRef} className="flex-1 overflow-y-auto p-3">{renderDrawerBody()}</div>
       </div>
     )
   }
@@ -2223,7 +2237,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto p-3">{renderDrawerBody()}</div>
+          <div ref={scrollBodyRef} className="flex-1 overflow-y-auto p-3">{renderDrawerBody()}</div>
         </aside>
       )}
 

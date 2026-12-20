@@ -206,6 +206,7 @@ export function App() {
   const [activeAssetTab, setActiveAssetTab] = useState<SidebarTab>('media')
   const [assetDrawerOpen, setAssetDrawerOpen] = useState<boolean>(() => !uiPrefs.sidebarCollapsed)
   const [inspectorGroup, setInspectorGroup] = useState<CapCutPropertyGroup | null>(null)
+  const [focusToolId, setFocusToolId] = useState<string | null>(null)
 
   const [past, setPast] = useState<Project[]>([])
   const [future, setFuture] = useState<Project[]>([])
@@ -461,9 +462,12 @@ export function App() {
       const previous = prevPast[prevPast.length - 1]
       setFuture((f) => [project, ...f])
       setProject(previous)
+      if (selectedClipId && !findClip(previous, selectedClipId)) {
+        selectSingleClip(null)
+      }
       return prevPast.slice(0, -1)
     })
-  }, [project])
+  }, [project, selectedClipId, selectSingleClip])
 
   const handleRedo = useCallback(() => {
     setFuture((prevFuture) => {
@@ -471,9 +475,12 @@ export function App() {
       const next = prevFuture[0]
       setPast((p) => [...p, project])
       setProject(next)
+      if (selectedClipId && !findClip(next, selectedClipId)) {
+        selectSingleClip(null)
+      }
       return prevFuture.slice(1)
     })
-  }, [project])
+  }, [project, selectedClipId, selectSingleClip])
 
   // Real-time RAF playback loop
   useEffect(() => {
@@ -615,6 +622,27 @@ export function App() {
       updateClipInProject(prev, selectedClip.id, (c) => ({ ...c, flipH: !c.flipH }))
     )
   }, [selectedClip, commitProject])
+
+  const handleRotateClip = useCallback(() => {
+    if (!selectedClip) return
+    commitProject((prev) =>
+      updateClipInProject(prev, selectedClip.id, (c) => {
+        let nextRot = ((c.rotation || 0) + 90) % 360
+        if (nextRot > 180) nextRot -= 360
+        return { ...c, rotation: nextRot }
+      })
+    )
+  }, [selectedClip, commitProject])
+
+  const handleCaptureCoverFromTimeline = useCallback(() => {
+    const c = canvasRef.current
+    if (!c) return
+    try {
+      const dataUrl = c.toDataURL('image/png')
+      commitProject((p) => ({ ...p, thumbnail: dataUrl }))
+      toast.success('Đã chụp ảnh bìa dự án')
+    } catch {}
+  }, [commitProject])
 
   const handleDetachAudio = useCallback(() => {
     if (!selectedClipId) return
@@ -1969,6 +1997,7 @@ export function App() {
   const handleOpenBarTool = useCallback(
     (toolId: string) => {
       if (!selectedClip) return
+      setFocusToolId(toolId)
       switch (toolId) {
         case 'duplicate':
           handleDuplicateClip()
@@ -2368,6 +2397,8 @@ export function App() {
           onFreezeFrame={handleFreezeFrame}
           onReverseClip={handleReverseClip}
           onMirrorClip={handleMirrorClip}
+          onRotateClip={handleRotateClip}
+          onCaptureCover={handleCaptureCoverFromTimeline}
           onDetachAudio={handleDetachAudio}
           onCompoundToggle={handleCompoundToggle}
           onAddAdjustmentLayer={handleAddAdjustmentLayer}
@@ -2623,6 +2654,7 @@ export function App() {
               playheadTime={currentTime}
               trackingBusy={trackingBusy}
               activeGroup={inspectorGroup}
+              focusToolId={focusToolId}
               onChangeActiveGroup={handleChangeInspectorGroup}
               onBeginUndoStep={() => {
                 setPast((h) => [...h.slice(-39), project])
@@ -2687,6 +2719,8 @@ export function App() {
           onFreezeFrame={handleFreezeFrame}
           onReverseClip={handleReverseClip}
           onMirrorClip={handleMirrorClip}
+          onRotateClip={handleRotateClip}
+          onCaptureCover={handleCaptureCoverFromTimeline}
           onDetachAudio={handleDetachAudio}
           onCompoundToggle={handleCompoundToggle}
           onAddAdjustmentLayer={handleAddAdjustmentLayer}
@@ -2785,6 +2819,7 @@ export function App() {
                     playheadTime={currentTime}
                     trackingBusy={trackingBusy}
                     activeGroup={inspectorGroup}
+                    focusToolId={focusToolId}
                     onChangeActiveGroup={handleChangeInspectorGroup}
                     onBeginUndoStep={() => {
                       setPast((h) => [...h.slice(-39), project])

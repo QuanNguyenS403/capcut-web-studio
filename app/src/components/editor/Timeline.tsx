@@ -3,8 +3,12 @@ import {
   Activity,
   ArrowLeftToLine,
   ArrowRightToLine,
+  ChevronDown,
+  CircleMinus,
+  CirclePlus,
   Combine,
   Copy,
+  Download,
   Eye,
   EyeOff,
   Flag,
@@ -13,15 +17,16 @@ import {
   Lock,
   Magnet,
   Maximize,
-  MoreHorizontal,
   Pause,
   Play,
   Plus,
   Redo2,
   RotateCcw,
+  RotateCw,
   Scissors,
   SlidersHorizontal,
   Snowflake,
+  SquarePen,
   Trash2,
   Undo2,
   Ungroup,
@@ -29,8 +34,6 @@ import {
   Unlink,
   Volume2,
   VolumeX,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react'
 import type { CatalogEffect } from '../../engine/catalog'
 import { getCommandTooltip } from '../../engine/commands'
@@ -38,6 +41,89 @@ import { resolveFastMediaSrc } from '../../engine/db'
 import { findTrackJunctions } from '../../engine/projectUtils'
 import type { Clip, Project, TimelineTransition, Track, TrackType, UiPreferences } from '../../types/editor'
 import { formatShortTime, formatTimecode } from './PreviewCanvas'
+
+/* ---- Custom crisp monochrome CapCut Web toolbar icons ---- */
+const CapCutSplitIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M5 4h2v12H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+    <path d="M15 4h-2v12h2a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1Z" />
+    <line x1="10" y1="2.5" x2="10" y2="17.5" />
+  </svg>
+)
+
+const CapCutReverseIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M3.5 10a6.5 6.5 0 1 0 1.9-4.6L3.5 7.2" />
+    <path d="M3.5 3.5v3.7h3.7" />
+    <polygon points="9,7.5 13,10 9,12.5" fill="currentColor" stroke="none" />
+  </svg>
+)
+
+const CapCutCropIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M6 2.5v11.5h11.5" />
+    <path d="M2.5 6H14v11.5" />
+    <line x1="6" y1="14" x2="16" y2="4" strokeDasharray="1.8 2" />
+  </svg>
+)
+
+const CapCutMirrorIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <polygon points="8,5 3.2,14.5 8,14.5" />
+    <polygon points="12,5 16.8,14.5 12,14.5" />
+    <line x1="10" y1="3" x2="10" y2="17" />
+  </svg>
+)
+
+const CapCutFreezeIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <rect x="7.5" y="4" width="5" height="12" rx="1.2" />
+    <line x1="4" y1="5" x2="4" y2="15" />
+    <line x1="16" y1="5" x2="16" y2="15" />
+  </svg>
+)
+
+const CapCutTranscriptCutIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <line x1="3" y1="5.5" x2="15" y2="5.5" />
+    <line x1="3" y1="10" x2="9" y2="10" />
+    <line x1="3" y1="14.5" x2="9" y2="14.5" />
+    <circle cx="12.5" cy="11.5" r="1.4" />
+    <circle cx="12.5" cy="15.5" r="1.4" />
+    <line x1="13.6" y1="12.2" x2="17" y2="15" />
+    <line x1="13.6" y1="14.8" x2="17" y2="12" />
+  </svg>
+)
+
+const CapCutSmartSplitIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M5.5 4v12" />
+    <path d="M10.5 4v12" />
+    <path d="M14.5 7.5 15.2 9.8 17.5 10.5 15.2 11.2 14.5 13.5 13.8 11.2 11.5 10.5 13.8 9.8Z" fill="currentColor" stroke="none" />
+  </svg>
+)
+
+const CapCutSnapIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <line x1="10" y1="3" x2="10" y2="17" />
+    <path d="M3.5 10h4M5.8 7.8 7.8 10l-2 2.2" />
+    <path d="M16.5 10h-4M14.2 7.8 12.2 10l2 2.2" />
+  </svg>
+)
+
+const CapCutFitTimelineIcon: React.FC<{ className?: string }> = ({ className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M4 7.5V4h3.5M12.5 4H16v3.5M16 12.5V16h-3.5M7.5 16H4v-3.5" />
+    <line x1="7" y1="10" x2="13" y2="10" />
+  </svg>
+)
+
+const CapCutCollapseIcon: React.FC<{ collapsed?: boolean; className?: string }> = ({ collapsed, className = 'w-[15px] h-[15px]' }) => (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <rect x="3" y="3.5" width="14" height="10" rx="2" />
+    <path d={collapsed ? 'M7.5 17 10 14.5 12.5 17' : 'M7.5 15 10 17.5 12.5 15'} />
+  </svg>
+)
 
 interface TimelineProps {
   project: Project
@@ -69,6 +155,8 @@ interface TimelineProps {
   onFreezeFrame: () => void
   onReverseClip: () => void
   onMirrorClip: () => void
+  onRotateClip?: () => void
+  onCaptureCover?: () => void
   onDetachAudio: () => void
   onCompoundToggle: () => void
   onAddAdjustmentLayer: () => void
@@ -255,21 +343,21 @@ const VideoFilmstrip: React.FC<{ clip: Clip; width: number; isLegacy: boolean }>
   if (clip.kind === 'image' && clip.src) {
     const imgSrc = fastSrc || clip.src
     const tileW = 42
-    const tiles = Math.max(1, Math.min(32, Math.ceil(width / tileW)))
+    const tiles = Math.max(1, Math.min(48, Math.ceil(width / tileW)))
     return (
-      <div className={`absolute inset-0 flex flex-nowrap pointer-events-none overflow-hidden ${isLegacy ? 'opacity-35' : 'opacity-85'}`}>
+      <div className={`absolute inset-0 flex flex-nowrap pointer-events-none overflow-hidden transition-opacity duration-200 ${isLegacy ? 'opacity-35' : 'opacity-95'}`}>
         {Array.from({ length: tiles }).map((_, idx) => (
-          <img key={idx} src={imgSrc} alt="" style={{ width: tileW }} className="h-full shrink-0 object-cover border-r border-black/20 last:border-r-0" />
+          <img key={idx} src={imgSrc} alt="" style={{ width: tileW }} className="h-full shrink-0 object-cover" />
         ))}
       </div>
     )
   }
 
   if (strip.frames.length > 0) {
-    const tileW = Math.max(28, Math.min(68, Math.round(44 * Math.max(0.56, Math.min(1.78, strip.aspectRatio)))))
-    const tileCount = Math.max(1, Math.min(36, Math.ceil(width / tileW)))
+    const tileW = Math.max(28, Math.min(64, Math.round(44 * Math.max(0.56, Math.min(1.78, strip.aspectRatio)))))
+    const tileCount = Math.max(1, Math.min(48, Math.ceil(width / tileW)))
     return (
-      <div className={`absolute inset-0 flex flex-nowrap pointer-events-none overflow-hidden ${isLegacy ? 'opacity-45' : 'opacity-85'}`}>
+      <div className={`absolute inset-0 flex flex-nowrap pointer-events-none overflow-hidden transition-opacity duration-200 ${isLegacy ? 'opacity-45' : 'opacity-95'}`}>
         {Array.from({ length: tileCount }).map((_, idx) => {
           const frameIdx = Math.min(strip.frames.length - 1, Math.floor((idx / tileCount) * strip.frames.length))
           return (
@@ -278,7 +366,7 @@ const VideoFilmstrip: React.FC<{ clip: Clip; width: number; isLegacy: boolean }>
               src={strip.frames[frameIdx]}
               alt=""
               style={{ width: tileW }}
-              className="h-full shrink-0 object-cover border-r border-black/20 last:border-r-0"
+              className="h-full shrink-0 object-cover"
             />
           )
         })}
@@ -324,6 +412,8 @@ export const Timeline: React.FC<TimelineProps> = ({
   onFreezeFrame,
   onReverseClip,
   onMirrorClip,
+  onRotateClip,
+  onCaptureCover,
   onDetachAudio,
   onCompoundToggle,
   onAddAdjustmentLayer,
@@ -351,16 +441,54 @@ export const Timeline: React.FC<TimelineProps> = ({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; clip: Clip } | null>(null)
   const [moreActionsOpen, setMoreActionsOpen] = useState(false)
   const [addTrackOpen, setAddTrackOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [snapLineTime, setSnapLineTime] = useState<number | null>(null)
+  const [dragHud, setDragHud] = useState<{ clipId: string; text: string } | null>(null)
   const [activeJunction, setActiveJunction] = useState<TimelineTransition | null>(null)
   const [hoverJunctionKey, setHoverJunctionKey] = useState<string | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const headersScrollRef = useRef<HTMLDivElement>(null)
+
+  // Keep playhead comfortably in view while playing smoothly
+  useEffect(() => {
+    if (!isPlaying || isLegacy) return
+    const el = scrollRef.current
+    if (!el || !el.clientWidth) return
+    const px = currentTime * pxPerSec
+    const rightBound = el.scrollLeft + el.clientWidth * 0.88
+    const leftBound = el.scrollLeft + 24
+    if (px > rightBound) {
+      el.scrollLeft = Math.max(0, px - el.clientWidth * 0.25)
+    } else if (px < leftBound && el.scrollLeft > 0) {
+      el.scrollLeft = Math.max(0, px - 24)
+    }
+  }, [currentTime, isPlaying, isLegacy, pxPerSec])
+
+  const zoomTimelineAnchored = (nextPxRaw: number, clientX?: number) => {
+    const nextPx = Math.max(2, Math.min(220, Math.round(nextPxRaw)))
+    if (nextPx === pxPerSec) return
+    const el = scrollRef.current
+    if (el && el.clientWidth > 0) {
+      const rect = el.getBoundingClientRect()
+      const anchorOffsetX = clientX !== undefined ? clientX - rect.left : Math.max(0, Math.min(el.clientWidth, currentTime * pxPerSec - el.scrollLeft))
+      const anchorTime = (el.scrollLeft + anchorOffsetX) / Math.max(1, pxPerSec)
+      setPxPerSec(nextPx)
+      requestAnimationFrame(() => {
+        if (scrollRef.current) {
+          scrollRef.current.scrollLeft = Math.max(0, anchorTime * nextPx - anchorOffsetX)
+        }
+      })
+    } else {
+      setPxPerSec(nextPx)
+    }
+  }
   const clipBarRef = useRef<HTMLDivElement>(null)
   const barDragRef = useRef<{ startX: number; origScroll: number; moved: boolean } | null>(null)
   const suppressBarClickRef = useRef(false)
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null)
+  const pendingTapClipRef = useRef<{ id: string; x: number; y: number; additive: boolean } | null>(null)
   const suppressNextClickRef = useRef(false)
   const dragState = useRef<{
     mode: 'move' | 'trim-left' | 'trim-right' | 'scrub'
@@ -409,8 +537,8 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const allJunctions = useMemo(() => findTrackJunctions(project), [project])
 
-  const snapTime = (t: number, ignoreClipId?: string): number => {
-    if (!snapEnabled) return Math.max(0, Number(t.toFixed(3)))
+  const snapTimeWithInfo = (t: number, ignoreClipId?: string): { value: number; snappedTo: number | null } => {
+    if (!snapEnabled) return { value: Math.max(0, Number(t.toFixed(3))), snappedTo: null }
     const thresholdSec = 10 / pxPerSec
     const targets = [0, currentTime, ...project.markers.map((m) => m.time)]
     for (const tr of project.tracks) {
@@ -420,9 +548,12 @@ export const Timeline: React.FC<TimelineProps> = ({
       }
     }
     for (const target of targets) {
-      if (Math.abs(t - target) <= thresholdSec) return Math.max(0, Number(target.toFixed(3)))
+      if (Math.abs(t - target) <= thresholdSec) {
+        const clamped = Math.max(0, Number(target.toFixed(3)))
+        return { value: clamped, snappedTo: clamped }
+      }
     }
-    return Math.max(0, Number(t.toFixed(3)))
+    return { value: Math.max(0, Number(t.toFixed(3))), snappedTo: null }
   }
 
   const timeFromClientX = (clientX: number): number => {
@@ -434,10 +565,15 @@ export const Timeline: React.FC<TimelineProps> = ({
   }
 
   const handleTimelinePointerMove = (e: React.PointerEvent) => {
-    if (longPressStartRef.current) {
+    if (longPressStartRef.current && Number.isFinite(e.clientX)) {
       const dx = Math.abs(e.clientX - longPressStartRef.current.x)
       const dy = Math.abs(e.clientY - longPressStartRef.current.y)
       if (dx > 6 || dy > 6) clearLongPress()
+    }
+    if (pendingTapClipRef.current && Number.isFinite(e.clientX)) {
+      const dx = Math.abs(e.clientX - pendingTapClipRef.current.x)
+      const dy = Math.abs(e.clientY - pendingTapClipRef.current.y)
+      if (dx > 6 || dy > 6) pendingTapClipRef.current = null
     }
     const st = dragState.current
     if (!st) return
@@ -467,46 +603,62 @@ export const Timeline: React.FC<TimelineProps> = ({
       : Number.POSITIVE_INFINITY
 
     if (st.mode === 'move') {
-      const nextStart = snapTime(Math.max(0, st.origStart + dt), st.clip.id)
-      onMoveOrTrimClip(st.clip.id, nextStart, st.origDur)
+      const res = snapTimeWithInfo(Math.max(0, st.origStart + dt), st.clip.id)
+      setSnapLineTime(res.snappedTo)
+      setDragHud({ clipId: st.clip.id, text: formatShortTime(res.value) })
+      onMoveOrTrimClip(st.clip.id, res.value, st.origDur)
     } else if (st.mode === 'trim-left') {
       const maxShift = st.origDur - 0.2
       const minDeltaFromSource = hasVerifiedSrcBound ? -st.origSourceStart / rate : -st.origStart
       const delta = Math.min(maxShift, Math.max(Math.max(-st.origStart, minDeltaFromSource), dt))
-      const nextStart = snapTime(st.origStart + delta, st.clip.id)
-      const appliedShift = nextStart - st.origStart
-      const nextDur = Math.max(0.2, st.origStart + st.origDur - nextStart)
+      const res = snapTimeWithInfo(st.origStart + delta, st.clip.id)
+      const appliedShift = res.value - st.origStart
+      const nextDur = Math.max(0.2, st.origStart + st.origDur - res.value)
       const nextSourceStart = Math.max(0, Number((st.origSourceStart + appliedShift * rate).toFixed(3)))
-      onMoveOrTrimClip(st.clip.id, nextStart, Number(nextDur.toFixed(3)), nextSourceStart)
+      setSnapLineTime(res.snappedTo)
+      setDragHud({ clipId: st.clip.id, text: formatShortTime(nextDur) })
+      onMoveOrTrimClip(st.clip.id, res.value, Number(nextDur.toFixed(3)), nextSourceStart)
     } else if (st.mode === 'trim-right') {
       const maxDurAllowed = hasVerifiedSrcBound
         ? Math.max(0.2, (maxSrcDur - st.origSourceStart) / rate)
         : Number.POSITIVE_INFINITY
       const rawEnd = Math.max(st.origStart + 0.2, st.origStart + st.origDur + dt)
-      const snappedEnd = snapTime(rawEnd, st.clip.id)
-      const nextDur = Math.min(maxDurAllowed, Math.max(0.2, snappedEnd - st.origStart))
+      const res = snapTimeWithInfo(rawEnd, st.clip.id)
+      const nextDur = Math.min(maxDurAllowed, Math.max(0.2, res.value - st.origStart))
+      setSnapLineTime(res.snappedTo)
+      setDragHud({ clipId: st.clip.id, text: formatShortTime(nextDur) })
       onMoveOrTrimClip(st.clip.id, st.origStart, Number(nextDur.toFixed(3)))
     }
   }
 
   const handleTimelinePointerUp = () => {
     clearLongPress()
+    if (pendingTapClipRef.current) {
+      const tap = pendingTapClipRef.current
+      pendingTapClipRef.current = null
+      onSelectClip(tap.id, tap.additive)
+    }
     dragState.current = null
+    setSnapLineTime(null)
+    setDragHud(null)
   }
 
   const handleFitToScreen = () => {
     const containerW = scrollRef.current?.clientWidth || 900
-    const nextPx = Math.max(1, Math.min(180, Math.floor((containerW - 40) / Math.max(4, duration || 8))))
+    const nextPx = Math.max(2, Math.min(220, Math.floor((containerW - 48) / Math.max(4, duration || 8))))
     setPxPerSec(nextPx)
   }
 
-  // Section 2.1: Calculate ruler step dynamically by zoom (supports both short clips and 10+ min videos)
+  // Ruler major intervals with 5 clean minor subdivisions (matching official CapCut Web spacing)
   const tickInterval = isLegacy
     ? pxPerSec >= 100 ? 0.5 : pxPerSec >= 45 ? 1 : pxPerSec >= 18 ? 2 : pxPerSec >= 6 ? 10 : 30
-    : pxPerSec >= 120 ? 1 : pxPerSec >= 55 ? 3 : pxPerSec >= 32 ? 5 : pxPerSec >= 14 ? 10 : pxPerSec >= 6 ? 30 : pxPerSec >= 2 ? 60 : 120
-  const ticks: number[] = []
-  for (let t = 0; t <= displayDuration + 4; t += tickInterval) {
-    ticks.push(Number(t.toFixed(2)))
+    : pxPerSec >= 140 ? 2 : pxPerSec >= 65 ? 5 : pxPerSec >= 24 ? 10 : pxPerSec >= 8 ? 30 : pxPerSec >= 3 ? 60 : 120
+  const minorInterval = tickInterval / 5
+  const ticks: { t: number; major: boolean }[] = []
+  for (let i = 0; ; i++) {
+    const t = Number((i * minorInterval).toFixed(3))
+    if (t > displayDuration + tickInterval) break
+    ticks.push({ t, major: i % 5 === 0 })
   }
 
   const isCompoundSelected = Boolean(selectedClip?.compoundChildren?.length)
@@ -617,7 +769,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           <div ref={scrollRef} className="flex-1 overflow-auto relative bg-[#111113]">
             <div style={{ width: totalWidth }} className="relative min-h-full">
               <div className="h-6 border-b border-white/[0.08] bg-[#18181c] sticky top-0 z-20">
-                {ticks.map((t) => (
+                {ticks.filter((tk) => tk.major).map(({ t }) => (
                   <div key={t} style={{ left: t * pxPerSec }} className="absolute top-0 bottom-0 border-l border-white/15 pl-1 text-[10px] font-mono text-zinc-500 flex items-center">{t}s</div>
                 ))}
               </div>
@@ -651,19 +803,21 @@ export const Timeline: React.FC<TimelineProps> = ({
   }
 
   // ==================== TARGET CAPCUT WEB TRANSPORT + CONTENT-DRIVEN TIMELINE ====================
-  const showClipBar = Boolean(selectedClip && onOpenBarTool)
-  const timelineHeight = Math.min(showClipBar ? 260 : 228, Math.max(152, 49 + (showClipBar ? 32 : 0) + 26 + visibleTracks.length * 52 + 12))
+  const showClipBar = Boolean(selectedClip && onOpenBarTool && !collapsed)
+  const trackRowCount = Math.max(1, visibleTracks.length)
+  const expandedHeight = Math.min(272, Math.max(154, 44 + (showClipBar ? 30 : 0) + 26 + trackRowCount * 56 + 18))
+  const timelineHeight = collapsed ? 45 : expandedHeight
 
   return (
     <section
       aria-label="Timeline dựng video"
       style={{
         height: `${timelineHeight}px`,
-        backgroundColor: 'var(--cc-surface)',
+        backgroundColor: 'var(--cc-timeline-bg)',
         borderColor: 'var(--cc-border)',
         color: 'var(--cc-text-primary)',
       }}
-      className="shrink-0 border-t flex flex-col select-none relative z-20"
+      className="shrink-0 border-t flex flex-col select-none relative z-20 transition-[height] duration-200 ease-out"
       onPointerMove={handleTimelinePointerMove}
       onPointerUp={handleTimelinePointerUp}
       onPointerCancel={handleTimelinePointerUp}
@@ -678,67 +832,111 @@ export const Timeline: React.FC<TimelineProps> = ({
         setActiveJunction(null)
       }}
     >
-      {/* Row 3: Transport & Selection Action Bar (h-[49px], Section 2.1, G06, G08) */}
+      {/* Row 3: Official CapCut Web Monochrome Transport & Quick-Action Bar */}
       <div
         style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
-        className="h-[49px] shrink-0 px-2 sm:px-3 border-b flex items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar"
+        className="h-[44px] shrink-0 px-1.5 sm:px-3.5 border-b flex md:grid md:grid-cols-[1fr_auto_1fr] items-center justify-between gap-0.5 sm:gap-2 overflow-x-auto no-scrollbar"
       >
-        {/* Left: Contextual Selection Commands (G08) */}
-        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+        {/* Left: 9 Official Monochrome Action Icons (3 compact essentials on <640px, all 9 on desktop) */}
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 justify-self-start">
           <button
             type="button"
             onClick={onSplitClip}
-            disabled={!selectedClipId}
+            disabled={!selectedClip}
             title={getCommandTooltip('split', 'vi')}
             aria-label="Tách"
-            className="cursor-pointer disabled:opacity-35 px-2 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-xs font-medium flex items-center gap-1 whitespace-nowrap"
+            className="cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center transition-colors"
           >
-            <Scissors className="w-3.5 h-3.5 text-[#00C4CC]" />
-            <span className="hidden sm:inline">Tách</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onDeleteLeft}
-            disabled={!selectedClipId}
-            title="Xóa bên trái đầu phát"
-            aria-label="Xóa bên trái"
-            className="hidden sm:inline-flex cursor-pointer disabled:opacity-35 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <ArrowLeftToLine className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onDeleteRight}
-            disabled={!selectedClipId}
-            title="Xóa bên phải đầu phát"
-            aria-label="Xóa bên phải"
-            className="hidden sm:inline-flex cursor-pointer disabled:opacity-35 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <ArrowRightToLine className="w-3.5 h-3.5" />
+            <CapCutSplitIcon />
           </button>
 
           <button
             type="button"
             onClick={() => onDeleteClip(false)}
-            disabled={!selectedClipId}
+            disabled={!selectedClip}
             title={getCommandTooltip('delete', 'vi')}
             aria-label="Xóa"
-            className="cursor-pointer disabled:opacity-35 p-1.5 rounded-lg hover:bg-rose-500/15 hover:text-rose-500"
+            className="cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-md hover:bg-rose-500/10 hover:text-rose-500 flex items-center justify-center transition-colors"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-[15px] h-[15px] stroke-[1.75]" />
           </button>
 
-          {/* Overflow Clip Actions (...) */}
+          <button
+            type="button"
+            onClick={onReverseClip}
+            disabled={!selectedClip}
+            title="Đảo ngược"
+            aria-label="Đảo ngược"
+            className="hidden sm:flex cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center transition-colors"
+          >
+            <CapCutReverseIcon />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenBarTool?.('crop')}
+            disabled={!selectedClip}
+            title="Cắt khung (Crop)"
+            aria-label="Cắt khung nhanh"
+            className="hidden sm:flex cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center transition-colors"
+          >
+            <CapCutCropIcon />
+          </button>
+
+          <button
+            type="button"
+            onClick={onMirrorClip}
+            disabled={!selectedClip}
+            title="Lật ngang"
+            aria-label="Lật ngang clip"
+            className="hidden sm:flex cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center transition-colors"
+          >
+            <CapCutMirrorIcon />
+          </button>
+
+          <button
+            type="button"
+            onClick={onFreezeFrame}
+            disabled={!selectedClip}
+            title="Đóng băng khung hình"
+            aria-label="Đóng băng khung hình"
+            className="hidden sm:flex cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center transition-colors"
+          >
+            <CapCutFreezeIcon />
+          </button>
+
+          <button
+            type="button"
+            onClick={onDetectBeats}
+            title="Tự động đánh nhịp / Cắt thông minh"
+            aria-label="Tự động đánh nhịp"
+            className="hidden sm:flex cursor-pointer w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center transition-colors"
+          >
+            <CapCutTranscriptCutIcon />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenBarTool?.('filters')}
+            disabled={!selectedClip}
+            title="Bộ lọc & Chuyển tiếp nhanh"
+            aria-label="Chuyển tiếp nhanh"
+            className="hidden sm:flex cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center transition-colors"
+          >
+            <CapCutSmartSplitIcon />
+          </button>
+
+          {/* Overflow & Export/Download Clip Commands */}
           <div className="relative" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => setMoreActionsOpen((o) => !o)}
               aria-label="Lệnh clip nâng cao"
-              title="Thêm lệnh chỉnh sửa clip"
-              className="cursor-pointer p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+              title="Lệnh clip & tải xuống"
+              className="cursor-pointer h-6.5 sm:h-7 px-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 flex items-center gap-0.5 transition-colors"
             >
-              <MoreHorizontal className="w-4 h-4" />
+              <Download className="w-[14px] h-[14px] stroke-[1.8]" />
+              <ChevronDown className="w-2.5 h-2.5 opacity-65" />
             </button>
 
             {moreActionsOpen && (
@@ -750,35 +948,41 @@ export const Timeline: React.FC<TimelineProps> = ({
                 }}
                 className="fixed sm:absolute left-2 sm:left-0 bottom-52 sm:bottom-full mb-1.5 w-56 rounded-xl border shadow-2xl p-1.5 text-xs z-50"
               >
-                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onDeleteLeft() }} className="sm:hidden cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onDeleteLeft() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
                   <ArrowLeftToLine className="w-3.5 h-3.5" /> Xóa bên trái đầu phát
                 </button>
-                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onDeleteRight() }} className="sm:hidden cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onDeleteRight() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
                   <ArrowRightToLine className="w-3.5 h-3.5" /> Xóa bên phải đầu phát
                 </button>
-                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onDuplicateClip() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
-                  <Copy className="w-3.5 h-3.5" /> Nhân đôi
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onRotateClip?.() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                  <RotateCw className="w-3.5 h-3.5" /> Xoay 90°
                 </button>
-                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onDeleteClip(true) }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-rose-500/15 text-left text-rose-500 flex items-center gap-2">
-                  <Trash2 className="w-3.5 h-3.5" /> Xóa khép khoảng trống
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onMirrorClip() }} className="sm:hidden cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                  <FlipHorizontal2 className="w-3.5 h-3.5" /> Lật ngang
                 </button>
-                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onFreezeFrame() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
-                  <Snowflake className="w-3.5 h-3.5 text-sky-500" /> Đóng băng khung hình
-                </button>
-                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onReverseClip() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onReverseClip() }} className="sm:hidden cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
                   <RotateCcw className="w-3.5 h-3.5" /> Đảo ngược
                 </button>
-                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onMirrorClip() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
-                  <FlipHorizontal2 className="w-3.5 h-3.5" /> Lật ngang
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onDuplicateClip() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                  <Copy className="w-3.5 h-3.5" /> Nhân đôi
+                </button>
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onDeleteClip(true) }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-rose-500/15 text-left text-rose-500 flex items-center gap-2">
+                  <Trash2 className="w-3.5 h-3.5" /> Xóa khép khoảng trống
+                </button>
+                <button disabled={!selectedClip} onClick={() => { setMoreActionsOpen(false); onFreezeFrame() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                  <Snowflake className="w-3.5 h-3.5 text-sky-500" /> Đóng băng khung hình
                 </button>
                 <button disabled={!canDetachSelectedAudio} onClick={() => { setMoreActionsOpen(false); onDetachAudio() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
                   <Unlink className="w-3.5 h-3.5 text-emerald-500" /> Tách âm thanh
                 </button>
-                <button disabled={!selectedClipId && selectedClipIds.length === 0} onClick={() => { setMoreActionsOpen(false); onCompoundToggle() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                <button disabled={!selectedClip && selectedClipIds.length === 0} onClick={() => { setMoreActionsOpen(false); onCompoundToggle() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
                   {isCompoundSelected ? <Ungroup className="w-3.5 h-3.5 text-amber-500" /> : <Combine className="w-3.5 h-3.5 text-indigo-500" />}
                   {isCompoundSelected ? 'Rã nhóm clip' : 'Gộp nhóm clip'}
                 </button>
                 <div className="my-1 border-t" style={{ borderColor: 'var(--cc-border)' }} />
+                <button onClick={() => { setMoreActionsOpen(false); onAddMarker() }} className="cursor-pointer w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                  <Flag className="w-3.5 h-3.5 text-amber-500" /> Thêm dấu mốc
+                </button>
                 <button onClick={() => { setMoreActionsOpen(false); onAddAdjustmentLayer() }} className="cursor-pointer w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
                   <SlidersHorizontal className="w-3.5 h-3.5 text-violet-500" /> Thêm lớp điều chỉnh
                 </button>
@@ -790,85 +994,41 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
         </div>
 
-        {/* Center: Compact Play/Pause + Timecode (00:00:00 | 00:05:00, Section 4.3 & G06) */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        {/* Center: Dead-Center Play Button & High-Contrast Timecode */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 justify-self-center">
           {onTogglePlay && (
             <button
               type="button"
               onClick={onTogglePlay}
               aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}
               title={getCommandTooltip('play-pause', 'vi')}
-              className="cursor-pointer w-7 h-7 rounded-full bg-[#090C14] dark:bg-white text-white dark:text-[#090C14] flex items-center justify-center hover:opacity-90 transition-opacity"
+              className="cursor-pointer w-6.5 h-6.5 sm:w-7 sm:h-7 rounded-full bg-[#090C14] dark:bg-white text-white dark:text-[#090C14] flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-sm"
             >
-              {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
+              {isPlaying ? <Pause className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" /> : <Play className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current ml-0.5" />}
             </button>
           )}
           <div
-            className="font-mono tabular-nums text-[11px] sm:text-[12px] font-medium whitespace-nowrap"
+            className="font-mono tabular-nums text-[10px] sm:text-[12px] whitespace-nowrap tracking-tight"
             title={`Chi tiết: ${formatTimecode(currentTime, project.fps)} / ${formatTimecode(duration, project.fps)}`}
           >
-            <span>{formatShortTime(currentTime)}</span>
-            <span className="mx-1 sm:mx-1.5 opacity-40">|</span>
-            <span className="opacity-65">{formatShortTime(duration)}</span>
+            <span className="font-semibold">{formatShortTime(currentTime)}</span>
+            <span className="mx-1 sm:mx-1.5 opacity-25">|</span>
+            <span className="opacity-50 font-medium">{formatShortTime(duration)}</span>
           </div>
         </div>
 
-        {/* Right: Timeline Controls (Snap, Magnet, Marker, Add Track, Zoom) */}
-        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onAddMarker}
-            title={getCommandTooltip('marker', 'vi')}
-            aria-label="Thêm dấu mốc"
-            className="hidden sm:inline-flex cursor-pointer p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-amber-500"
-          >
-            <Flag className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleSnap}
-            title={getCommandTooltip('snap', 'vi')}
-            aria-label="Hít điểm"
-            style={{
-              backgroundColor: snapEnabled ? 'rgba(0,196,204,0.14)' : 'var(--cc-surface-muted)',
-              borderColor: snapEnabled ? 'var(--cc-accent)' : 'var(--cc-border)',
-            }}
-            className={`cursor-pointer px-1.5 sm:px-2 py-1 rounded-lg text-[11px] font-medium border flex items-center gap-1 ${
-              snapEnabled ? 'text-[#00A8B0]' : 'opacity-70'
-            }`}
-          >
-            <Magnet className="w-3 h-3" />
-            <span className="hidden md:inline">Hít</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleMagnet}
-            title={getCommandTooltip('magnet', 'vi')}
-            aria-label="Tự động khép"
-            style={{
-              backgroundColor: magnetEnabled ? 'rgba(0,196,204,0.14)' : 'var(--cc-surface-muted)',
-              borderColor: magnetEnabled ? 'var(--cc-accent)' : 'var(--cc-border)',
-            }}
-            className={`hidden sm:flex cursor-pointer px-2 py-1 rounded-lg text-[11px] font-medium border items-center gap-1 ${
-              magnetEnabled ? 'text-[#00A8B0]' : 'opacity-70'
-            }`}
-          >
-            <Layers className="w-3 h-3" />
-            <span className="hidden md:inline">Khép</span>
-          </button>
-
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
+        {/* Right: Main-Track Magnet, Auto-Snap, Thin Zoom Track, Fit & Collapse */}
+        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0 justify-self-end">
+          <div className="relative hidden md:block" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               onClick={() => setAddTrackOpen((o) => !o)}
               title="Thêm hàng mới"
               aria-label="Thêm hàng"
-              style={{ backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}
-              className="hidden md:flex cursor-pointer px-2 py-1 rounded-lg border text-[11px] font-medium items-center gap-1"
+              className="cursor-pointer h-7 px-2 rounded-md hover:bg-black/5 dark:hover:bg-white/10 text-[11px] font-medium flex items-center gap-1 opacity-70 hover:opacity-100 transition-opacity"
             >
-              <Plus className="w-3 h-3 text-[#00C4CC]" /> Hàng
+              <Plus className="w-3 h-3 text-[#00C4CC]" />
+              <span className="hidden lg:inline">Hàng</span>
             </button>
             {addTrackOpen && (
               <div
@@ -897,30 +1057,89 @@ export const Timeline: React.FC<TimelineProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-0.5 sm:gap-1 pl-0.5 sm:pl-1">
-            <button type="button" aria-label="Thu nhỏ timeline" onClick={() => setPxPerSec((z) => Math.max(1, z - 14))} className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-75">
-              <ZoomOut className="w-3.5 h-3.5" />
+          <button
+            type="button"
+            onClick={onToggleMagnet}
+            title={getCommandTooltip('magnet', 'vi')}
+            aria-label="Tự động khép"
+            style={{
+              backgroundColor: magnetEnabled ? 'rgba(0,196,204,0.16)' : 'transparent',
+            }}
+            className={`cursor-pointer w-6 h-6 sm:w-7 sm:h-7 rounded-[7px] flex items-center justify-center transition-colors ${
+              magnetEnabled ? 'text-[#00C4CC]' : 'opacity-65 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10'
+            }`}
+          >
+            <Magnet className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] stroke-[1.75]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleSnap}
+            title={getCommandTooltip('snap', 'vi')}
+            aria-label="Hít điểm"
+            style={{
+              backgroundColor: snapEnabled ? 'rgba(0,196,204,0.14)' : 'transparent',
+            }}
+            className={`cursor-pointer w-6 h-6 sm:w-7 sm:h-7 rounded-[7px] flex items-center justify-center transition-colors ${
+              snapEnabled ? 'text-[#00A8B0]' : 'opacity-65 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10'
+            }`}
+          >
+            <CapCutSnapIcon className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px]" />
+          </button>
+
+          <div className="flex items-center gap-0.5 sm:gap-1.5 pl-0.5">
+            <button
+              type="button"
+              aria-label="Thu nhỏ timeline"
+              onClick={() => zoomTimelineAnchored(pxPerSec - Math.max(8, Math.round(pxPerSec * 0.25)))}
+              className="cursor-pointer p-0.5 sm:p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 opacity-65 hover:opacity-100 transition-opacity"
+            >
+              <CircleMinus className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] stroke-[1.75]" />
             </button>
             <input
               type="range"
               aria-label="Thu phóng timeline"
-              min={1}
-              max={180}
+              min={2}
+              max={220}
               value={pxPerSec}
-              onChange={(e) => setPxPerSec(Number(e.target.value))}
-              className="hidden sm:block w-14 sm:w-20 accent-[#00C4CC] h-1 rounded cursor-pointer"
+              onChange={(e) => zoomTimelineAnchored(Number(e.target.value))}
+              className="hidden sm:block w-16 md:w-24 cc-zoom-slider"
             />
-            <button type="button" aria-label="Phóng to timeline" onClick={() => setPxPerSec((z) => Math.min(180, z + 14))} className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-75">
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button type="button" onClick={handleFitToScreen} title="Vừa màn hình" aria-label="Vừa màn hình" className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-75">
-              <Maximize className="w-3 h-3" />
+            <button
+              type="button"
+              aria-label="Phóng to timeline"
+              onClick={() => zoomTimelineAnchored(pxPerSec + Math.max(8, Math.round(pxPerSec * 0.25)))}
+              className="cursor-pointer p-0.5 sm:p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 opacity-75 hover:opacity-100 transition-opacity"
+            >
+              <CirclePlus className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px] stroke-[1.75]" />
             </button>
           </div>
+
+          <div className="hidden sm:block w-px h-3.5 bg-black/10 dark:bg-white/15 mx-0.5" />
+
+          <button
+            type="button"
+            onClick={handleFitToScreen}
+            title="Vừa màn hình"
+            aria-label="Vừa màn hình"
+            className="cursor-pointer w-6 h-6 sm:w-7 sm:h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center opacity-70 hover:opacity-100 transition-opacity"
+          >
+            <CapCutFitTimelineIcon className="w-[14px] h-[14px] sm:w-[15px] sm:h-[15px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            title={collapsed ? 'Mở rộng timeline' : 'Thu gọn timeline'}
+            aria-label={collapsed ? 'Mở rộng timeline' : 'Thu gọn timeline'}
+            className="hidden sm:flex cursor-pointer w-7 h-7 rounded-md hover:bg-black/5 dark:hover:bg-white/10 items-center justify-center opacity-70 hover:opacity-100 transition-opacity"
+          >
+            <CapCutCollapseIcon collapsed={collapsed} />
+          </button>
         </div>
       </div>
 
-      {/* Row 3b: Scrollable Clip Edit Bar (parity with official CapCut Edit bar) */}
+      {/* Row 3b: Sleek Airy Scrollable Clip Edit Bar (36 CapCut Edit Tools) */}
       {showClipBar && selectedClip && (
         <div
           ref={clipBarRef}
@@ -960,7 +1179,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               suppressBarClickRef.current = false
             }
           }}
-          className="h-[32px] shrink-0 px-2.5 border-b flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x"
+          className="h-[30px] shrink-0 px-2.5 border-b flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x"
         >
           {CLIP_BAR_ITEMS.filter((item) => {
             const isVisual = selectedClip.kind === 'video' || selectedClip.kind === 'image' || selectedClip.kind === 'sticker' || selectedClip.kind === 'color'
@@ -974,8 +1193,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               return (
                 <label
                   key={item.id}
-                  style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}
-                  className="cursor-pointer shrink-0 px-2 py-0.5 rounded-md border text-[10px] font-medium whitespace-nowrap hover:border-[#00C4CC]"
+                  className="cursor-pointer shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap opacity-80 hover:opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/10 transition-colors"
                 >
                   {item.label}
                   <input
@@ -996,8 +1214,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onOpenBarTool?.(item.id)}
-                style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}
-                className="cursor-pointer shrink-0 px-2 py-0.5 rounded-md border text-[10px] font-medium whitespace-nowrap hover:border-[#00C4CC] hover:text-[#00A8B0] transition-colors"
+                className="cursor-pointer shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap opacity-80 hover:opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/10 hover:text-[#00A8B0] transition-colors"
               >
                 {item.label}
               </button>
@@ -1006,365 +1223,494 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
       )}
 
-      {/* Row 4: Content-Driven Track Rows (Section 2.1, G07) */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Track Headers (w-[84px] sm:w-[110px], Section 2.1) */}
-        <div
-          style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
-          className="w-[84px] sm:w-[110px] shrink-0 border-r flex flex-col overflow-hidden"
-        >
+      {/* Row 4: Official CapCut Web Borderless Track Area + Left Gutter + Floating Ruler */}
+      {!collapsed && (
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* Sticky Left Track Controls Column (Matches CapCut Web Speaker + Cover Square cleanly) */}
           <div
-            style={{ borderColor: 'var(--cc-border)' }}
-            className="h-[26px] border-b px-2 flex items-center text-[10px] font-semibold opacity-55 shrink-0"
+            style={{ backgroundColor: 'var(--cc-track-bg)' }}
+            className="w-[86px] sm:w-[116px] shrink-0 flex flex-col overflow-hidden"
           >
-            Lớp ({visibleTracks.length})
+            {/* Clean white top spacer aligning seamlessly with the ruler */}
+            <div style={{ backgroundColor: 'var(--cc-surface)' }} className="h-[26px] shrink-0" />
+            <div
+              ref={headersScrollRef}
+              onScroll={(e) => {
+                if (scrollRef.current && scrollRef.current.scrollTop !== e.currentTarget.scrollTop) {
+                  scrollRef.current.scrollTop = e.currentTarget.scrollTop
+                }
+              }}
+              style={{ scrollbarWidth: 'none' }}
+              className="flex-1 overflow-y-auto pt-2 [&::-webkit-scrollbar]:hidden"
+            >
+              {visibleTracks.map((tr: Track) => {
+                const isMainVideo = tr.type === 'video'
+                if (isMainVideo) {
+                  return (
+                    <div
+                      key={tr.id}
+                      className="group/gutter h-[56px] px-2 sm:px-3 flex items-center justify-between gap-1.5 relative"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onToggleTrackProp(tr.id, 'muted')}
+                        title={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
+                        aria-label={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
+                        className="cursor-pointer w-7 h-7 sm:w-8 sm:h-8 rounded-lg hover:bg-black/[0.06] dark:hover:bg-white/10 flex items-center justify-center transition-colors shrink-0"
+                      >
+                        {tr.muted ? (
+                          <VolumeX className="w-4 h-4 text-rose-500 stroke-[1.8]" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 opacity-80 stroke-[1.8]" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onCaptureCover?.()}
+                        title="Chọn ảnh bìa dự án"
+                        aria-label="Chọn ảnh bìa"
+                        className="cursor-pointer w-[42px] h-[44px] sm:w-[50px] sm:h-[48px] rounded-[9px] bg-[#E8EBEF] dark:bg-white/10 hover:bg-[#DFE4EA] dark:hover:bg-white/15 flex items-center justify-center transition-colors overflow-hidden relative shrink-0"
+                      >
+                        <SquarePen className="w-4 h-4 opacity-75 stroke-[1.75]" />
+                      </button>
+
+                      {/* Subtle hover-only track hide/lock controls */}
+                      <div className="opacity-0 group-hover/gutter:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-1 right-1 flex items-center gap-0.5 rounded-md px-1 py-0.5 bg-white/90 dark:bg-zinc-900/90 shadow-sm">
+                        <button
+                          type="button"
+                          onClick={() => onToggleTrackProp(tr.id, 'hidden')}
+                          title={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
+                          aria-label={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
+                          className="cursor-pointer p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                        >
+                          {tr.hidden ? <EyeOff className="w-3 h-3 text-amber-500" /> : <Eye className="w-3 h-3 opacity-70" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleTrackProp(tr.id, 'locked')}
+                          title={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
+                          aria-label={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
+                          className="cursor-pointer p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                        >
+                          {tr.locked ? <Lock className="w-3 h-3 text-amber-500" /> : <Unlock className="w-3 h-3 opacity-70" />}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                }
+
+                return (
+                  <div
+                    key={tr.id}
+                    className="h-[52px] px-2 flex flex-col justify-center gap-0.5 text-[10px]"
+                  >
+                    <span className="truncate font-semibold opacity-75">{tr.name}</span>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onToggleTrackProp(tr.id, 'muted')}
+                        title={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
+                        aria-label={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
+                        className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        {tr.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-500" /> : <Volume2 className="w-3.5 h-3.5 opacity-70" />}
+                      </button>
+                      {tr.type !== 'audio' && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleTrackProp(tr.id, 'hidden')}
+                          title={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
+                          aria-label={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
+                          className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                        >
+                          {tr.hidden ? <EyeOff className="w-3.5 h-3.5 text-amber-500" /> : <Eye className="w-3.5 h-3.5 opacity-70" />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onToggleTrackProp(tr.id, 'locked')}
+                        title={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
+                        aria-label={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
+                        className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        {tr.locked ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : <Unlock className="w-3.5 h-3.5 opacity-70" />}
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
           </div>
+
+          {/* Smooth Scrollable Ruler & Multi-Track Canvas */}
           <div
-            ref={headersScrollRef}
+            ref={scrollRef}
             onScroll={(e) => {
-              if (scrollRef.current && scrollRef.current.scrollTop !== e.currentTarget.scrollTop) {
-                scrollRef.current.scrollTop = e.currentTarget.scrollTop
+              if (headersScrollRef.current && headersScrollRef.current.scrollTop !== e.currentTarget.scrollTop) {
+                headersScrollRef.current.scrollTop = e.currentTarget.scrollTop
               }
             }}
-            style={{ scrollbarWidth: 'none' }}
-            className="flex-1 overflow-y-auto [&::-webkit-scrollbar]:hidden"
+            onWheel={(e) => {
+              const el = scrollRef.current
+              if (!el) return
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault()
+                const factor = e.deltaY < 0 ? 1.14 : 0.88
+                zoomTimelineAnchored(pxPerSec * factor, e.clientX)
+                return
+              }
+              if (e.shiftKey) {
+                e.preventDefault()
+                el.scrollLeft += e.deltaY
+              }
+            }}
+            style={{ backgroundColor: 'var(--cc-track-bg)' }}
+            className="flex-1 overflow-auto relative"
           >
-            {visibleTracks.map((tr: Track) => (
+            <div style={{ width: totalWidth }} className="relative min-h-full">
+              {/* Top CapCut Ruler (Clean white band, minor/major ticks, no heavy borders) */}
               <div
-                key={tr.id}
-                style={{ borderColor: 'var(--cc-border)' }}
-                className="h-[52px] border-b px-1.5 flex flex-col justify-center gap-0.5 text-[10px]"
-              >
-                <span className="truncate font-semibold opacity-80">{tr.name}</span>
-                <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => onToggleTrackProp(tr.id, 'muted')}
-                    title={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
-                    aria-label={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
-                    className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
-                  >
-                    {tr.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-500" /> : <Volume2 className="w-3.5 h-3.5 opacity-70" />}
-                  </button>
-                  {tr.type !== 'audio' && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleTrackProp(tr.id, 'hidden')}
-                      title={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
-                      aria-label={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
-                      className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
-                    >
-                      {tr.hidden ? <EyeOff className="w-3.5 h-3.5 text-amber-500" /> : <Eye className="w-3.5 h-3.5 opacity-70" />}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onToggleTrackProp(tr.id, 'locked')}
-                    title={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
-                    aria-label={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
-                    className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
-                  >
-                    {tr.locked ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : <Unlock className="w-3.5 h-3.5 opacity-70" />}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Scrollable Ruler + Lanes (Shift + Wheel for horizontal scroll, Section 5) */}
-        <div
-          ref={scrollRef}
-          onScroll={(e) => {
-            if (headersScrollRef.current && headersScrollRef.current.scrollTop !== e.currentTarget.scrollTop) {
-              headersScrollRef.current.scrollTop = e.currentTarget.scrollTop
-            }
-          }}
-          onWheel={(e) => {
-            if (e.shiftKey && scrollRef.current) {
-              e.preventDefault()
-              scrollRef.current.scrollLeft += e.deltaY
-            }
-          }}
-          style={{ backgroundColor: 'var(--cc-track-bg)' }}
-          className="flex-1 overflow-auto relative"
-        >
-          <div style={{ width: totalWidth }} className="relative min-h-full">
-            {/* Fixed Top Time Ruler */}
-            <div
-              style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
-              className="h-[26px] border-b sticky top-0 z-20 cursor-pointer touch-none"
-              onPointerDown={(e) => {
-                dragState.current = { mode: 'scrub', startX: e.clientX, origStart: 0, origDur: 0, origSourceStart: 0 }
-                try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
-                onSeek(timeFromClientX(e.clientX))
-              }}
-            >
-              {ticks.map((t) => (
-                <div
-                  key={t}
-                  style={{ left: t * pxPerSec, borderColor: 'var(--cc-border)' }}
-                  className="absolute top-0 bottom-0 border-l pl-1 text-[10px] font-mono opacity-65 flex items-center"
-                >
-                  {formatRulerTick(t)}
-                </div>
-              ))}
-
-              {/* Beat Markers */}
-              {project.markers.map((mk) => (
-                <button
-                  key={mk.id}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onSeek(mk.time)
-                  }}
-                  title={`${mk.label} (${mk.time}s)`}
-                  style={{ left: mk.time * pxPerSec - 5 }}
-                  className="cursor-pointer absolute top-1.5 w-2.5 h-2.5 rotate-45 bg-[#00C4CC] border border-white z-30"
-                />
-              ))}
-            </div>
-
-            {/* Track Lanes */}
-            {visibleTracks.map((tr) => {
-              const trackJunctions = allJunctions.filter((j) => j.trackId === tr.id)
-              return (
-                <div
-                  key={tr.id}
-                  onClick={(e) => {
-                    if (e.target === e.currentTarget) onSelectClip(null)
-                  }}
-                  style={{ borderColor: 'var(--cc-border)' }}
-                  className={`h-[52px] border-b relative ${tr.locked ? 'opacity-60' : ''}`}
-                >
-                  {tr.clips.length === 0 && (
-                    <div className="h-full flex items-center px-3 text-[11px] opacity-45 pointer-events-none">
-                      Kéo phương tiện hoặc bấm + để thêm vào timeline
-                    </div>
-                  )}
-
-                  {tr.clips.map((clip) => {
-                    const selected = clip.id === selectedClipId || selectedClipIds.includes(clip.id)
-                    const left = clip.start * pxPerSec
-                    const width = Math.max(24, clip.duration * pxPerSec)
-                    return (
-                      <div
-                        key={clip.id}
-                        title={`${clip.name} (${clip.duration.toFixed(2)}s)`}
-                        style={{ left, width }}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          onSelectClip(clip.id)
-                          setContextMenu({ x: e.clientX, y: e.clientY, clip })
-                        }}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation()
-                          onSelectClip(clip.id)
-                          setContextMenu({ x: e.clientX, y: e.clientY, clip })
-                        }}
-                        onPointerDown={(e) => {
-                          if (e.button === 2) return
-                          e.stopPropagation()
-                          onSelectClip(clip.id, e.shiftKey || e.ctrlKey || e.metaKey)
-                          clearLongPress()
-                          const isTouchPointer = isTouchPointerEvent(e.pointerType)
-                          if (e.pointerType !== 'mouse') {
-                            const cx = e.clientX
-                            const cy = e.clientY
-                            longPressStartRef.current = { x: cx, y: cy }
-                            longPressTimerRef.current = setTimeout(() => {
-                              dragState.current = null
-                              suppressNextClickRef.current = true
-                              setTimeout(() => { suppressNextClickRef.current = false }, 500)
-                              setContextMenu({ x: cx, y: cy, clip })
-                            }, 480)
-                          }
-                          // On touchscreens (and unselected mobile clips), keep horizontal swipes free to scroll timeline instead of unintentionally moving/cutting clips
-                          if (tr.locked || isTouchPointer || (!selected && typeof window !== 'undefined' && window.innerWidth < 768)) return
-                          try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
-                          dragState.current = {
-                            mode: 'move',
-                            clip,
-                            startX: e.clientX,
-                            origStart: clip.start,
-                            origDur: clip.duration,
-                            origSourceStart: clip.sourceStart || 0,
-                            isTouch: false,
-                            activated: false,
-                          }
-                        }}
-                        className={`absolute top-1 bottom-1 rounded-[6px] border flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-pan-x touch-pan-y ${
-                          colorMap[tr.type]
-                        } ${selected ? 'ring-2 ring-[#00C4CC] shadow-md z-10' : ''}`}
-                      >
-                        {(clip.kind === 'video' || clip.kind === 'image') && (
-                          <VideoFilmstrip clip={clip} width={width} isLegacy={false} />
-                        )}
-                        {clip.waveform && clip.waveform.length > 0 && (
-                          <AudioWaveformCanvas waveform={clip.waveform} width={width} />
-                        )}
-
-                        {/* Left Trim Handle (only active when clip is selected so swipes never trim unintentionally) */}
-                        <div
-                          aria-label="Kéo mép trái"
-                          onPointerDown={(e) => {
-                            if (!selected) return
-                            const isTouchPointer = isTouchPointerEvent(e.pointerType)
-                            e.stopPropagation()
-                            clearLongPress()
-                            onSelectClip(clip.id)
-                            if (tr.locked) return
-                            try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
-                            dragState.current = {
-                              mode: 'trim-left',
-                              clip,
-                              startX: e.clientX,
-                              origStart: clip.start,
-                              origDur: clip.duration,
-                              origSourceStart: clip.sourceStart || 0,
-                              isTouch: isTouchPointer,
-                              activated: false,
-                            }
-                          }}
-                          className={`absolute left-0 top-0 bottom-0 cursor-ew-resize z-30 flex items-center justify-center transition-colors ${
-                            selected
-                              ? 'w-3.5 sm:w-3 bg-[#00C4CC]/90 hover:bg-[#00E5FF] touch-none'
-                              : 'w-2.5 hover:bg-white/35 touch-pan-x'
-                          }`}
-                        >
-                          {selected && <span className="w-[2px] h-4 rounded-full bg-white shadow-sm pointer-events-none" />}
-                        </div>
-
-                        {/* Compact non-obstructive clip label pill */}
-                        <span className={`relative z-10 px-1.5 py-0.5 rounded bg-black/55 text-[10px] font-medium text-white truncate max-w-[calc(100%-32px)] pointer-events-none ${selected ? 'mx-4' : 'mx-1.5'}`}>
-                          {clip.muted && clip.kind === 'video' ? '🔇 ' : ''}
-                          {clip.name}
-                        </span>
-
-                        {clip.keyframes.map((kf) => (
-                          <div
-                            key={kf.id}
-                            style={{ left: Math.max(4, Math.min(width - 8, (kf.time / Math.max(0.1, clip.duration)) * width)) }}
-                            title={`Keyframe: ${kf.property} = ${kf.value}`}
-                            className="absolute bottom-0.5 w-2 h-2 rotate-45 bg-[#00E5FF] border border-black pointer-events-none z-20"
-                          />
-                        ))}
-
-                        {/* Right Trim Handle */}
-                        <div
-                          aria-label="Kéo mép phải"
-                          onPointerDown={(e) => {
-                            if (!selected) return
-                            const isTouchPointer = isTouchPointerEvent(e.pointerType)
-                            e.stopPropagation()
-                            clearLongPress()
-                            onSelectClip(clip.id)
-                            if (tr.locked) return
-                            try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
-                            dragState.current = {
-                              mode: 'trim-right',
-                              clip,
-                              startX: e.clientX,
-                              origStart: clip.start,
-                              origDur: clip.duration,
-                              origSourceStart: clip.sourceStart || 0,
-                              isTouch: isTouchPointer,
-                              activated: false,
-                            }
-                          }}
-                          className={`absolute right-0 top-0 bottom-0 cursor-ew-resize z-30 flex items-center justify-center transition-colors ${
-                            selected
-                              ? 'w-3.5 sm:w-3 bg-[#00C4CC]/90 hover:bg-[#00E5FF] touch-none'
-                              : 'w-2.5 hover:bg-white/35 touch-pan-x'
-                          }`}
-                        >
-                          {selected && <span className="w-[2px] h-4 rounded-full bg-white shadow-sm pointer-events-none" />}
-                        </div>
-                      </div>
-                    )
-                  })}
-
-                  {/* Junction Transition Badges & Drop Targets (Section 4.4) */}
-                  {trackJunctions.map((j) => {
-                    const key = `${j.leftClip.id}_${j.rightClip.id}`
-                    const xPos = j.boundaryTime * pxPerSec
-                    const hasTrans = Boolean(j.transition)
-                    const isHover = hoverJunctionKey === key
-                    const showSlot = hasTrans || Boolean(draggingTransition) || isHover
-                    if (!showSlot) return null
-                    return (
-                      <div
-                        key={key}
-                        style={{ left: xPos - 14 }}
-                        onDragOver={(e) => {
-                          if (tr.locked) return
-                          if (e.dataTransfer.types.includes('application/x-capcut-transition') || draggingTransition) {
-                            e.preventDefault()
-                            e.dataTransfer.dropEffect = 'copy'
-                            setHoverJunctionKey(key)
-                          }
-                        }}
-                        onDragLeave={() => setHoverJunctionKey(null)}
-                        onDrop={(e) => {
-                          e.preventDefault()
-                          setHoverJunctionKey(null)
-                          if (tr.locked) return
-                          try {
-                            const raw = e.dataTransfer.getData('application/x-capcut-transition')
-                            const parsed = raw ? JSON.parse(raw) : draggingTransition
-                            if (parsed?.id) {
-                              onApplyTransitionAtJunction?.(tr.id, j.leftClip.id, j.rightClip.id, parsed.id, parsed.name)
-                            }
-                          } catch {}
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          if (j.transition) {
-                            setActiveJunction(j.transition)
-                          } else if (draggingTransition && !tr.locked) {
-                            onApplyTransitionAtJunction?.(tr.id, j.leftClip.id, j.rightClip.id, draggingTransition.id, draggingTransition.name)
-                          }
-                        }}
-                        title={j.transition ? `Chuyển tiếp: ${j.transition.name} (${j.transition.duration}s)` : 'Thả chuyển tiếp vào đây'}
-                        className={`cursor-pointer absolute top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center z-30 transition-all ${
-                          hasTrans
-                            ? 'bg-white text-[#090C14] border-2 border-[#00C4CC] shadow-md'
-                            : isHover
-                              ? 'bg-[#00C4CC] text-white scale-110 shadow-lg ring-2 ring-white'
-                              : 'bg-[#00C4CC]/25 border border-dashed border-[#00C4CC] text-[#00C4CC]'
-                        }`}
-                      >
-                        <span className="text-[11px] font-bold">◈</span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )
-            })}
-
-            {/* Playhead Needle + Grabbable CapCut Handle */}
-            <div
-              style={{ left: currentTime * pxPerSec }}
-              className="absolute top-0 bottom-0 w-0.5 bg-[#00C4CC] pointer-events-none z-30"
-            >
-              <div
-                aria-label="Đầu phát"
+                style={{ backgroundColor: 'var(--cc-surface)' }}
+                className="h-[26px] sticky top-0 z-20 cursor-pointer touch-none"
                 onPointerDown={(e) => {
-                  e.stopPropagation()
                   dragState.current = { mode: 'scrub', startX: e.clientX, origStart: 0, origDur: 0, origSourceStart: 0 }
                   try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
                   onSeek(timeFromClientX(e.clientX))
                 }}
-                className="pointer-events-auto touch-none cursor-ew-resize w-5 h-6 -ml-[9px] flex items-start justify-center pt-0.5"
               >
-                <div className="w-3 h-3 bg-[#00C4CC] border border-white rounded-sm rotate-45 shadow" />
+                {ticks.map(({ t, major }) => (
+                  <div
+                    key={t}
+                    style={{ left: t * pxPerSec }}
+                    className={`absolute top-0 pointer-events-none ${
+                      major
+                        ? 'h-[12px] border-l border-black/15 dark:border-white/20'
+                        : 'h-[5px] border-l border-black/10 dark:border-white/10'
+                    }`}
+                  >
+                    {major && (
+                      <span className="ml-1.5 text-[10px] leading-none text-[#98A2B3] font-sans tabular-nums">
+                        {formatRulerTick(t)}
+                      </span>
+                    )}
+                  </div>
+                ))}
+
+                {/* Beat Markers */}
+                {project.markers.map((mk) => (
+                  <button
+                    key={mk.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onSeek(mk.time)
+                    }}
+                    title={`${mk.label} (${mk.time}s)`}
+                    style={{ left: mk.time * pxPerSec - 5 }}
+                    className="cursor-pointer absolute top-1.5 w-2.5 h-2.5 rotate-45 bg-[#00C4CC] border border-white z-30"
+                  />
+                ))}
+              </div>
+
+              {/* Tracks Container */}
+              <div className="pt-2 pb-4 relative">
+                {visibleTracks.map((tr) => {
+                  const isMainVideo = tr.type === 'video'
+                  const trackJunctions = allJunctions.filter((j) => j.trackId === tr.id)
+                  return (
+                    <div
+                      key={tr.id}
+                      onClick={(e) => {
+                        if (e.target === e.currentTarget) onSelectClip(null)
+                      }}
+                      className={`${isMainVideo ? 'h-[56px]' : 'h-[52px]'} relative flex items-center ${tr.locked ? 'opacity-60' : ''}`}
+                    >
+                      {/* Continuous sleek CapCut gray rail behind main video track clips */}
+                      {isMainVideo && (
+                        <div
+                          onClick={(e) => {
+                            if (e.target === e.currentTarget) onSelectClip(null)
+                          }}
+                          className="absolute inset-x-0 top-1 bottom-1 rounded-[8px] bg-[#E5E7EB]/85 dark:bg-white/[0.06]"
+                        />
+                      )}
+
+                      {tr.clips.length === 0 && (
+                        <div className="relative z-10 h-full flex items-center px-3 text-[11px] opacity-55 pointer-events-none">
+                          Kéo phương tiện hoặc bấm + để thêm vào timeline
+                        </div>
+                      )}
+
+                      {tr.clips.map((clip) => {
+                        const selected = clip.id === selectedClipId || selectedClipIds.includes(clip.id)
+                        const left = clip.start * pxPerSec
+                        const width = Math.max(24, clip.duration * pxPerSec)
+                        const isVisualStrip = clip.kind === 'video' || clip.kind === 'image'
+                        return (
+                          <div
+                            key={clip.id}
+                            title={`${clip.name} (${clip.duration.toFixed(2)}s)`}
+                            style={{ left, width }}
+                            onContextMenu={(e) => {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              onSelectClip(clip.id)
+                              setContextMenu({ x: e.clientX, y: e.clientY, clip })
+                            }}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation()
+                              onSelectClip(clip.id)
+                              setContextMenu({ x: e.clientX, y: e.clientY, clip })
+                            }}
+                            onPointerDown={(e) => {
+                              if (e.button === 2) return
+                              e.stopPropagation()
+                              clearLongPress()
+                              const isTouchPointer = isTouchPointerEvent(e.pointerType)
+                              const isMobileLike = isTouchPointer || (typeof window !== 'undefined' && window.innerWidth < 768)
+                              const additive = e.shiftKey || e.ctrlKey || e.metaKey
+                              if (isMobileLike) {
+                                // Only select on genuine tap release; horizontal swipe leaves selection/clip untouched
+                                pendingTapClipRef.current = { id: clip.id, x: e.clientX, y: e.clientY, additive }
+                              } else {
+                                onSelectClip(clip.id, additive)
+                              }
+                              if (e.pointerType !== 'mouse') {
+                                const cx = e.clientX
+                                const cy = e.clientY
+                                longPressStartRef.current = { x: cx, y: cy }
+                                longPressTimerRef.current = setTimeout(() => {
+                                  pendingTapClipRef.current = null
+                                  dragState.current = null
+                                  suppressNextClickRef.current = true
+                                  setTimeout(() => { suppressNextClickRef.current = false }, 500)
+                                  onSelectClip(clip.id)
+                                  setContextMenu({ x: cx, y: cy, clip })
+                                }, 480)
+                              }
+                              // On mobile/touch viewports, keep horizontal swipes on clip body free for smooth timeline scrolling
+                              if (tr.locked || isMobileLike) return
+                              try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
+                              dragState.current = {
+                                mode: 'move',
+                                clip,
+                                startX: e.clientX,
+                                origStart: clip.start,
+                                origDur: clip.duration,
+                                origSourceStart: clip.sourceStart || 0,
+                                isTouch: false,
+                                activated: false,
+                              }
+                            }}
+                            className={`absolute top-1 bottom-1 rounded-[8px] flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-pan-x touch-pan-y ${
+                              isVisualStrip ? 'bg-slate-900 text-white' : colorMap[tr.type]
+                            } ${selected ? 'ring-2 ring-[#00C4CC] shadow-sm z-10' : 'border border-black/15 dark:border-white/15'}`}
+                          >
+                            {isVisualStrip && (
+                              <>
+                                <VideoFilmstrip clip={clip} width={width} isLegacy={false} />
+                                <div className="pointer-events-none absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-black/55 to-transparent z-[5]" />
+                              </>
+                            )}
+                            {clip.waveform && clip.waveform.length > 0 && (
+                              <AudioWaveformCanvas waveform={clip.waveform} width={width} />
+                            )}
+
+                            {/* Left CapCut Pill Trim Handle */}
+                            <div
+                              aria-label="Kéo mép trái"
+                              onPointerDown={(e) => {
+                                if (!selected) return
+                                const isTouchPointer = isTouchPointerEvent(e.pointerType)
+                                e.stopPropagation()
+                                clearLongPress()
+                                onSelectClip(clip.id)
+                                if (tr.locked) return
+                                try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
+                                dragState.current = {
+                                  mode: 'trim-left',
+                                  clip,
+                                  startX: e.clientX,
+                                  origStart: clip.start,
+                                  origDur: clip.duration,
+                                  origSourceStart: clip.sourceStart || 0,
+                                  isTouch: isTouchPointer,
+                                  activated: false,
+                                }
+                              }}
+                              className={`absolute left-0 top-0 bottom-0 cursor-ew-resize z-30 flex items-center justify-center transition-colors ${
+                                selected
+                                  ? 'w-[12px] sm:w-[11px] bg-[#00C4CC] hover:bg-[#00D6DF] touch-none'
+                                  : 'w-2 touch-pan-x'
+                              }`}
+                            >
+                              {selected && (
+                                <span className="w-[4px] h-[16px] rounded-full border-[1.4px] border-white bg-[#00C4CC] pointer-events-none" />
+                              )}
+                            </div>
+
+                            {/* Clean top-left crisp white overlay label matching official CapCut Web */}
+                            <span
+                              className={`relative z-10 ${isVisualStrip ? 'self-start mt-1 text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.85)]' : ''} text-[10px] sm:text-[11px] font-medium truncate max-w-[calc(100%-26px)] pointer-events-none ${selected ? 'mx-3.5' : 'mx-2'}`}
+                            >
+                              {isVisualStrip
+                                ? `${clip.muted && clip.kind === 'video' ? '🔇 ' : ''}${clip.name}  ${formatShortTime(clip.duration)}`
+                                : clip.name}
+                            </span>
+
+                            {/* Live Trim/Move HUD pill */}
+                            {dragHud && dragHud.clipId === clip.id && (
+                              <span className="absolute right-4 bottom-1 px-1.5 py-0.5 rounded bg-black/80 text-[#00E5FF] font-mono text-[10px] font-semibold pointer-events-none z-30 shadow">
+                                {dragHud.text}
+                              </span>
+                            )}
+
+                            {clip.keyframes.map((kf) => (
+                              <div
+                                key={kf.id}
+                                style={{ left: Math.max(4, Math.min(width - 8, (kf.time / Math.max(0.1, clip.duration)) * width)) }}
+                                title={`Keyframe: ${kf.property} = ${kf.value}`}
+                                className="absolute bottom-1 w-2 h-2 rotate-45 bg-[#00E5FF] border border-black pointer-events-none z-20"
+                              />
+                            ))}
+
+                            {/* Right CapCut Pill Trim Handle */}
+                            <div
+                              aria-label="Kéo mép phải"
+                              onPointerDown={(e) => {
+                                if (!selected) return
+                                const isTouchPointer = isTouchPointerEvent(e.pointerType)
+                                e.stopPropagation()
+                                clearLongPress()
+                                onSelectClip(clip.id)
+                                if (tr.locked) return
+                                try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
+                                dragState.current = {
+                                  mode: 'trim-right',
+                                  clip,
+                                  startX: e.clientX,
+                                  origStart: clip.start,
+                                  origDur: clip.duration,
+                                  origSourceStart: clip.sourceStart || 0,
+                                  isTouch: isTouchPointer,
+                                  activated: false,
+                                }
+                              }}
+                              className={`absolute right-0 top-0 bottom-0 cursor-ew-resize z-30 flex items-center justify-center transition-colors ${
+                                selected
+                                  ? 'w-[12px] sm:w-[11px] bg-[#00C4CC] hover:bg-[#00D6DF] touch-none'
+                                  : 'w-2 touch-pan-x'
+                              }`}
+                            >
+                              {selected && (
+                                <span className="w-[4px] h-[16px] rounded-full border-[1.4px] border-white bg-[#00C4CC] pointer-events-none" />
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+
+                      {/* Junction Transition Badges & Drop Targets */}
+                      {trackJunctions.map((j) => {
+                        const key = `${j.leftClip.id}_${j.rightClip.id}`
+                        const xPos = j.boundaryTime * pxPerSec
+                        const hasTrans = Boolean(j.transition)
+                        const isHover = hoverJunctionKey === key
+                        const showSlot = hasTrans || Boolean(draggingTransition) || isHover
+                        if (!showSlot) return null
+                        return (
+                          <div
+                            key={key}
+                            style={{ left: xPos - 14 }}
+                            onDragOver={(e) => {
+                              if (tr.locked) return
+                              if (e.dataTransfer.types.includes('application/x-capcut-transition') || draggingTransition) {
+                                e.preventDefault()
+                                e.dataTransfer.dropEffect = 'copy'
+                                setHoverJunctionKey(key)
+                              }
+                            }}
+                            onDragLeave={() => setHoverJunctionKey(null)}
+                            onDrop={(e) => {
+                              e.preventDefault()
+                              setHoverJunctionKey(null)
+                              if (tr.locked) return
+                              try {
+                                const raw = e.dataTransfer.getData('application/x-capcut-transition')
+                                const parsed = raw ? JSON.parse(raw) : draggingTransition
+                                if (parsed?.id) {
+                                  onApplyTransitionAtJunction?.(tr.id, j.leftClip.id, j.rightClip.id, parsed.id, parsed.name)
+                                }
+                              } catch {}
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (j.transition) {
+                                setActiveJunction(j.transition)
+                              } else if (draggingTransition && !tr.locked) {
+                                onApplyTransitionAtJunction?.(tr.id, j.leftClip.id, j.rightClip.id, draggingTransition.id, draggingTransition.name)
+                              }
+                            }}
+                            title={j.transition ? `Chuyển tiếp: ${j.transition.name} (${j.transition.duration}s)` : 'Thả chuyển tiếp vào đây'}
+                            className={`cursor-pointer absolute top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center z-30 transition-all ${
+                              hasTrans
+                                ? 'bg-white text-[#090C14] border-2 border-[#00C4CC] shadow-md'
+                                : isHover
+                                  ? 'bg-[#00C4CC] text-white scale-110 shadow-lg ring-2 ring-white'
+                                  : 'bg-[#00C4CC]/25 border border-dashed border-[#00C4CC] text-[#00C4CC]'
+                            }`}
+                          >
+                            <span className="text-[11px] font-bold">◈</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                })}
+
+                {/* Active Magnetic Snap Line Indicator */}
+                {snapLineTime !== null && (
+                  <div
+                    style={{ left: snapLineTime * pxPerSec }}
+                    className="absolute -top-6 bottom-0 w-px border-l border-dashed border-[#00C4CC] pointer-events-none z-30 shadow-[0_0_6px_#00C4CC]"
+                  />
+                )}
+              </div>
+
+              {/* Official CapCut Pentagon-Head + Dark Needle Playhead */}
+              <div
+                style={{
+                  left: currentTime * pxPerSec,
+                  backgroundColor: uiPrefs?.theme === 'dark' ? '#F4F4F5' : '#111827',
+                }}
+                className="absolute top-[5px] bottom-1 w-[2px] -ml-[1px] pointer-events-none z-40"
+              >
+                <div
+                  aria-label="Đầu phát"
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    dragState.current = { mode: 'scrub', startX: e.clientX, origStart: 0, origDur: 0, origSourceStart: 0 }
+                    try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
+                    onSeek(timeFromClientX(e.clientX))
+                  }}
+                  className="pointer-events-auto touch-none cursor-ew-resize w-6 h-7 -ml-[11px] -mt-[4px] flex items-start justify-center"
+                >
+                  <svg viewBox="0 0 14 17" className="w-[12px] h-[15px] drop-shadow-sm">
+                    <path
+                      d="M2.5 1.5h9A1.5 1.5 0 0 1 13 3v7.5L7 15.5 1 10.5V3a1.5 1.5 0 0 1 1.5-1.5Z"
+                      fill={uiPrefs?.theme === 'dark' ? '#111827' : '#FFFFFF'}
+                      stroke={uiPrefs?.theme === 'dark' ? '#F4F4F5' : '#111827'}
+                      strokeWidth="1.8"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Junction Transition Editor Popover (Section 4.4) */}
       {activeJunction && (

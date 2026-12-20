@@ -591,15 +591,20 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
       const timeline = screen.getByRole('region', { name: 'Timeline dựng video' })
       const clipEl = within(timeline).getByTitle(/\(5\.00s\)/)
 
-      // Deselect first, then simulate touch swipe across clip & unselected edge -> must NOT change 5.00s duration or move
+      // Deselect first, then simulate touch swipe across clip & unselected edge -> must NOT change 5.00s duration, move, or select
       fireEvent.click(screen.getByTestId('preview-stage'))
       const leftTrim = within(clipEl).getByLabelText('Kéo mép trái')
-      fireEvent.pointerDown(leftTrim, { pointerType: 'touch', clientX: 112, clientY: 700, button: 0 })
-      fireEvent.pointerMove(timeline, { pointerType: 'touch', clientX: 185, clientY: 700 })
-      fireEvent.pointerUp(timeline, { pointerType: 'touch', clientX: 185, clientY: 700 })
+      const makePtr = (type: string, x: number, y: number) =>
+        Object.assign(new Event(type, { bubbles: true, cancelable: true }), { pointerType: 'touch', clientX: x, clientY: y, button: 0 })
+      fireEvent(leftTrim, makePtr('pointerdown', 112, 700))
+      fireEvent(timeline, makePtr('pointermove', 185, 700))
+      fireEvent(timeline, makePtr('pointerup', 185, 700))
       expect(within(timeline).getByTitle(/\(5\.00s\)/)).toBeTruthy()
+      expect(within(timeline).queryByRole('toolbar', { name: 'Thanh hiệu ứng clip' })).toBeNull()
 
-      // Tap Sửa on mobile dock -> immediately renders Cơ bản controls (no blank body)
+      // Tap cleanly on clip to select it, then tap Sửa on mobile dock -> immediately renders Cơ bản controls
+      fireEvent(clipEl, makePtr('pointerdown', 150, 700))
+      fireEvent(clipEl, makePtr('pointerup', 150, 700))
       const dock = screen.getByRole('navigation', { name: 'Thanh công cụ di động' })
       fireEvent.click(within(dock).getByRole('button', { name: 'Sửa' }))
       const sheet = screen.getByRole('region', { name: 'Thuộc tính' })
