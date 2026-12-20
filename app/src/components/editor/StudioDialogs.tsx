@@ -204,6 +204,7 @@ interface DiagnosticsModalProps {
   project: Project
   serverOnline: boolean
   ffmpegAvailable: boolean
+  storageInfo?: { metadata: string; objects: string; persistent: boolean }
   brokenMediaIds: string[]
   hasRecoverySnapshot: boolean
   onClose: () => void
@@ -218,6 +219,7 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
   project,
   serverOnline,
   ffmpegAvailable,
+  storageInfo,
   brokenMediaIds,
   hasRecoverySnapshot,
   onClose,
@@ -287,6 +289,16 @@ export const DiagnosticsModal: React.FC<DiagnosticsModalProps> = ({
               <span>Bộ mã hóa FFmpeg</span>
               <span className="font-semibold">{ffmpegAvailable ? 'Sẵn sàng (MP4/MOV/GIF/MP3)' : 'Không khả dụng (chỉ WebM/WAV)'}</span>
             </div>
+            {serverOnline && storageInfo && (
+              <div className="flex items-center justify-between">
+                <span>Lưu trữ bền vững (Cloud)</span>
+                <span className="font-semibold">
+                  {storageInfo.persistent
+                    ? 'PostgreSQL + R2/S3 (Bền vững 100%)'
+                    : `${storageInfo.metadata === 'postgres' ? 'PostgreSQL' : 'JSON cục bộ'} + ${storageInfo.objects === 's3' ? 'R2/S3' : 'Ổ đĩa máy chủ'}`}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Missing Media Relink Center (T22) */}

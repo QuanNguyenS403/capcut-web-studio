@@ -9,5 +9,9 @@
     "build": "pnpm --dir app build",
     "test": "pnpm --dir app test",
     "test:server": "node --test server/server.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "pg": "^8.23.1"
   }
 }

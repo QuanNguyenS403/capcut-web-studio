@@ -84,7 +84,17 @@ Render Free supports Docker web services out of the box using the included [`ren
 
 ### Render Free Runtime Notes
 - **512 MB RAM guardrails:** `MAX_CONCURRENT_EXPORTS=1`, `FFMPEG_THREADS=2`, and `-preset veryfast` prevent libx264 H.264 transcoding from exhausting Render Free's 512 MB memory limit.
-- **Ephemeral disk & automatic browser backup:** Render Free containers use ephemeral `/tmp/capcut-data` storage that resets when the instance sleeps or redeploys. CapCut Web Studio automatically saves a full copy of your project inside your browser's local `IndexedDB` (`capcut_local_studio`) and lets you download/re-import portable `.capcut.json` project bundles anytime from **Menu** or **Home Space**.
+- **Persistent Cloud Storage (100% durable on Free Tier):** Render Free's `/tmp/capcut-data` resets on deploys/restarts. To make projects, uploaded media, and exported videos survive indefinitely across deploys and browser cache clears, set these environment variables in **Render Dashboard → Environment**:
+  1. **PostgreSQL (Metadata & Projects JSON — e.g. Neon Free / Supabase Free):**
+     - `DATABASE_URL=postgresql://user:pass@ep-xxx.aws.neon.tech/neondb?sslmode=require`
+  2. **Object Storage (Media & Exports — e.g. Cloudflare R2 Free 10 GB / AWS S3):**
+     - `S3_BUCKET=<your-bucket-name>`
+     - `S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com` *(for Cloudflare R2; omit for standard AWS S3)*
+     - `S3_REGION=auto`
+     - `S3_ACCESS_KEY_ID=<your-access-key>`
+     - `S3_SECRET_ACCESS_KEY=<your-secret-key>`
+  - When enabled, `/api/health` reports `storage.persistent: true` (`metadata: "postgres"`, `objects: "s3"`), and local `/tmp` staging files are automatically deleted immediately after uploading to R2/S3.
+- **Automatic browser backup:** Regardless of server storage, CapCut Web Studio saves a local copy in browser `IndexedDB` (`capcut_local_studio`) and supports `.capcut.json` import/export.
 
 ---
 

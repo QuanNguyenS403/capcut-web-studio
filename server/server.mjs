@@ -4,6 +4,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createStorageLayer } from './storage.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PROJECT_ROOT = path.resolve(__dirname, '..')
@@ -312,6 +313,7 @@ export function createCapCutServer(options = {}) {
   const exportsDir = path.join(dataDir, 'exports')
   const workspacesRoot = path.join(dataDir, 'workspaces')
   const dbFile = path.join(dataDir, 'capcut.db.json')
+  const storage = createStorageLayer(options)
 
   const allowedOrigin = options.allowedOrigin ?? process.env.ALLOWED_ORIGIN ?? '*'
   const maxUploadMb = Number(options.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 512) || 512
@@ -372,31 +374,12 @@ export function createCapCutServer(options = {}) {
     return { id: cleanId, rootDir, mediaDir: wsMediaDir, exportsDir: wsExportsDir, dbFile: wsDbFile }
   }
 
-  function readDb(wsDbFile = dbFile) {
-    if (!fs.existsSync(wsDbFile)) {
-      const init = { projects: [], media: [], exports: [], customPresets: [] }
-      fs.writeFileSync(wsDbFile, JSON.stringify(init, null, 2), 'utf8')
-      return init
-    }
-    try {
-      return JSON.parse(fs.readFileSync(wsDbFile, 'utf8'))
-    } catch {
-      return { projects: [], media: [], exports: [], customPresets: [] }
-    }
-  }
-
-  function writeDb(db, wsDbFile = dbFile) {
-    const tmp = `${wsDbFile}.${crypto.randomBytes(4).toString('hex')}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8')
-    fs.renameSync(tmp, wsDbFile)
-  }
-
   function cleanupExpiredExports(ttlHours = exportTtlHours) {
     if (!Number.isFinite(ttlHours) || ttlHours <= 0) return { removed: 0 }
     const cutoff = Date.now() - ttlHours * 3600 * 1000
     let removed = 0
 
-    const sweepDir = (dir, dbPath) => {
+    const sweepDir = (dir, dbPath, wsObj) => {
       if (!fs.existsSync(dir)) return
       const removedNames = new Set()
       for (const name of fs.readdirSync(dir)) {
@@ -412,19 +395,24 @@ export function createCapCutServer(options = {}) {
           // ignore race
         }
       }
-      if (removedNames.size > 0 && fs.existsSync(dbPath)) {
-        const db = readDb(dbPath)
-        db.exports = (db.exports || []).filter((e) => !removedNames.has(e.filename))
-        writeDb(db, dbPath)
+      if (removedNames.size > 0) {
+        if (fs.existsSync(dbPath)) {
+          const db = storage.readJsonDb(dbPath)
+          db.exports = (db.exports || []).filter((e) => !removedNames.has(e.filename))
+          storage.writeJsonDb(db, dbPath)
+        }
+        if (storage.usePostgres) {
+          void storage.removeExportsMeta(wsObj, removedNames).catch(() => {})
+        }
       }
     }
 
-    sweepDir(exportsDir, dbFile)
+    sweepDir(exportsDir, dbFile, { id: null, dbFile })
     if (fs.existsSync(workspacesRoot)) {
       for (const entry of fs.readdirSync(workspacesRoot)) {
         const wsExports = path.join(workspacesRoot, entry, 'exports')
         const wsDb = path.join(workspacesRoot, entry, 'capcut.db.json')
-        sweepDir(wsExports, wsDb)
+        sweepDir(wsExports, wsDb, { id: entry, dbFile: wsDb })
       }
     }
     return { removed }
@@ -624,10 +612,11 @@ export function createCapCutServer(options = {}) {
     const base = path.basename(rawName, ext).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40)
     const storedName = `${id}-${base}${ext}`
     const dest = safeResolve(ws.mediaDir, storedName)
-    return { id, storedName, dest }
+    const stagePath = storage.useS3 ? safeResolve(ws.mediaDir, `.stage-${storedName}`) : dest
+    return { id, storedName, dest, stagePath }
   }
 
-  function persistMediaEntry(ws, { id, rawName, storedName, mimeType, size }) {
+  async function persistMediaEntry(ws, { id, rawName, storedName, mimeType, size }) {
     const wsSuffix = ws.id ? `?ws=${encodeURIComponent(ws.id)}` : ''
     const entry = {
       id,
@@ -638,9 +627,7 @@ export function createCapCutServer(options = {}) {
       url: `/api/media/${encodeURIComponent(storedName)}${wsSuffix}`,
       createdAt: new Date().toISOString(),
     }
-    const db = readDb(ws.dbFile)
-    db.media.unshift(entry)
-    writeDb(db, ws.dbFile)
+    await storage.addMedia(ws, entry)
     return entry
   }
 
@@ -759,6 +746,17 @@ export function createCapCutServer(options = {}) {
     return getWorkspacePaths(null)
   }
 
+  function extractRouteFilename(pathname, prefix) {
+    const raw = safeDecodeComponent(pathname.slice(prefix.length))
+    const clean = path.basename(String(raw || '')).replace(/[^a-zA-Z0-9._-]/g, '_')
+    if (!clean || clean === '.' || clean === '..') {
+      const err = new Error('Invalid file path')
+      err.statusCode = 400
+      throw err
+    }
+    return clean
+  }
+
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, securityHeaders({
@@ -789,14 +787,15 @@ export function createCapCutServer(options = {}) {
           maxConcurrentExports,
           activeExports,
           queuedExports: exportWaiters.length,
+          storage: storage.getStatus(),
         })
         return
       }
 
       if (pathname === '/api/projects' && req.method === 'GET') {
         const ws = resolveRequestWorkspace(req, url)
-        const db = readDb(ws.dbFile)
-        sendJson(res, 200, { projects: db.projects, workspaceId: ws.id })
+        const projects = await storage.listProjects(ws)
+        sendJson(res, 200, { projects, workspaceId: ws.id })
         return
       }
 
@@ -812,13 +811,9 @@ export function createCapCutServer(options = {}) {
           sendJson(res, 400, { error: 'Invalid project id' })
           return
         }
-        const db = readDb(ws.dbFile)
         const id = rawId ? rawId.trim() : crypto.randomUUID()
         const project = { ...body, id, updatedAt: new Date().toISOString() }
-        const idx = db.projects.findIndex((p) => p.id === id)
-        if (idx >= 0) db.projects[idx] = project
-        else db.projects.unshift(project)
-        writeDb(db, ws.dbFile)
+        await storage.upsertProject(ws, project)
         sendJson(res, 200, { project })
         return
       }
@@ -826,8 +821,7 @@ export function createCapCutServer(options = {}) {
       if (pathname.startsWith('/api/projects/') && req.method === 'GET') {
         const ws = resolveRequestWorkspace(req, url)
         const id = safeDecodeComponent(pathname.slice('/api/projects/'.length))
-        const db = readDb(ws.dbFile)
-        const project = db.projects.find((p) => p.id === id)
+        const project = await storage.getProject(ws, id)
         if (!project) {
           sendJson(res, 404, { error: 'Project not found' })
           return
@@ -839,9 +833,7 @@ export function createCapCutServer(options = {}) {
       if (pathname.startsWith('/api/projects/') && req.method === 'DELETE') {
         const ws = resolveRequestWorkspace(req, url)
         const id = safeDecodeComponent(pathname.slice('/api/projects/'.length))
-        const db = readDb(ws.dbFile)
-        db.projects = db.projects.filter((p) => p.id !== id)
-        writeDb(db, ws.dbFile)
+        await storage.deleteProject(ws, id)
         sendJson(res, 200, { deleted: true })
         return
       }
@@ -850,9 +842,7 @@ export function createCapCutServer(options = {}) {
         const ws = resolveRequestWorkspace(req, url)
         const body = await readJsonBody(req)
         const project = convertCapCutDraftToProject(body.draft || body, body.name || 'Imported CapCut Draft')
-        const db = readDb(ws.dbFile)
-        db.projects.unshift(project)
-        writeDb(db, ws.dbFile)
+        await storage.upsertProject(ws, project)
         sendJson(res, 200, { project })
         return
       }
@@ -870,9 +860,15 @@ export function createCapCutServer(options = {}) {
         const id = crypto.randomBytes(6).toString('hex')
         const storedName = `tts-${id}.wav`
         const dest = safeResolve(ws.mediaDir, storedName)
-        const engine = await generateTtsWavFile(cleanText, dest, body?.rate)
-        const wavBuf = fs.readFileSync(dest)
+        const stagePath = storage.useS3 ? safeResolve(ws.mediaDir, `.stage-${storedName}`) : dest
+        const engine = await generateTtsWavFile(cleanText, stagePath, body?.rate)
+        const wavBuf = fs.readFileSync(stagePath)
         const { duration, waveform } = inspectWavBuffer(wavBuf)
+        try {
+          await storage.putObjectFromFile(ws, 'media', storedName, stagePath, 'audio/wav', safeResolve)
+        } finally {
+          if (storage.useS3) safeUnlink(stagePath)
+        }
         const wsSuffix = ws.id ? `?ws=${encodeURIComponent(ws.id)}` : ''
         const entry = {
           id,
@@ -883,9 +879,7 @@ export function createCapCutServer(options = {}) {
           url: `/api/media/${encodeURIComponent(storedName)}${wsSuffix}`,
           createdAt: new Date().toISOString(),
         }
-        const db = readDb(ws.dbFile)
-        db.media.unshift(entry)
-        writeDb(db, ws.dbFile)
+        await storage.addMedia(ws, entry)
         sendJson(res, 200, {
           media: entry,
           url: entry.url,
@@ -898,8 +892,8 @@ export function createCapCutServer(options = {}) {
 
       if (pathname === '/api/media' && req.method === 'GET') {
         const ws = resolveRequestWorkspace(req, url)
-        const db = readDb(ws.dbFile)
-        sendJson(res, 200, { media: db.media })
+        const media = await storage.listMedia(ws)
+        sendJson(res, 200, { media })
         return
       }
 
@@ -907,14 +901,19 @@ export function createCapCutServer(options = {}) {
         const ws = resolveRequestWorkspace(req, url)
         const rawName = String(req.headers['x-filename'] || `media-${Date.now()}.bin`)
         const mimeType = String(req.headers['x-mime-type'] || 'application/octet-stream')
-        const { id, storedName, dest } = makeStoredMediaTarget(ws, rawName)
-        const { size } = await streamBodyToFile(req, dest)
+        const { id, storedName, stagePath } = makeStoredMediaTarget(ws, rawName)
+        const { size } = await streamBodyToFile(req, stagePath)
         if (size === 0) {
-          safeUnlink(dest)
+          safeUnlink(stagePath)
           sendJson(res, 400, { error: 'Uploaded media file is empty' })
           return
         }
-        const entry = persistMediaEntry(ws, { id, rawName, storedName, mimeType, size })
+        try {
+          await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
+        } finally {
+          if (storage.useS3) safeUnlink(stagePath)
+        }
+        const entry = await persistMediaEntry(ws, { id, rawName, storedName, mimeType, size })
         sendJson(res, 200, { media: entry })
         return
       }
@@ -951,15 +950,17 @@ export function createCapCutServer(options = {}) {
           return
         }
 
-        const { id, storedName, dest } = makeStoredMediaTarget(ws, rawName)
+        const { id, storedName, stagePath } = makeStoredMediaTarget(ws, rawName)
         try {
-          const { size: totalSize } = await streamConcatFiles(expectedParts, dest)
+          const { size: totalSize } = await streamConcatFiles(expectedParts, stagePath)
           for (const p of expectedParts) safeUnlink(p)
-          const entry = persistMediaEntry(ws, { id, rawName, storedName, mimeType, size: totalSize })
+          await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
+          if (storage.useS3) safeUnlink(stagePath)
+          const entry = await persistMediaEntry(ws, { id, rawName, storedName, mimeType, size: totalSize })
           sendJson(res, 200, { complete: true, media: entry })
         } catch (err) {
           for (const p of expectedParts) safeUnlink(p)
-          safeUnlink(dest)
+          safeUnlink(stagePath)
           throw err
         }
         return
@@ -967,38 +968,55 @@ export function createCapCutServer(options = {}) {
 
       if (pathname.startsWith('/api/media/') && req.method === 'GET') {
         const ws = resolveRequestWorkspace(req, url, true)
-        const filename = safeDecodeComponent(pathname.slice('/api/media/'.length))
-        const target = safeResolve(ws.mediaDir, filename)
-        const ext = path.extname(target).toLowerCase()
-        serveFileWithRange(req, res, target, MIME_TYPES[ext] || 'application/octet-stream', 'private, max-age=3600')
+        const safeName = extractRouteFilename(pathname, '/api/media/')
+        const ext = path.extname(safeName).toLowerCase()
+        await storage.serveObjectWithRange({
+          req,
+          res,
+          ws,
+          kind: 'media',
+          filename: safeName,
+          contentType: MIME_TYPES[ext] || 'application/octet-stream',
+          cacheControl: 'private, max-age=3600',
+          resolveSafe: safeResolve,
+          securityHeaders,
+          sendJson,
+        })
         return
       }
 
       if (pathname.startsWith('/api/media/') && req.method === 'DELETE') {
         const ws = resolveRequestWorkspace(req, url)
-        const filename = safeDecodeComponent(pathname.slice('/api/media/'.length))
-        const target = safeResolve(ws.mediaDir, filename)
-        if (fs.existsSync(target)) fs.unlinkSync(target)
-        const db = readDb(ws.dbFile)
-        db.media = db.media.filter((m) => m.storedName !== filename)
-        writeDb(db, ws.dbFile)
+        const safeName = extractRouteFilename(pathname, '/api/media/')
+        await storage.deleteObject(ws, 'media', safeName, safeResolve)
+        await storage.deleteMediaMeta(ws, safeName)
         sendJson(res, 200, { deleted: true })
         return
       }
 
       if (pathname === '/api/exports' && req.method === 'GET') {
         const ws = resolveRequestWorkspace(req, url)
-        const db = readDb(ws.dbFile)
-        sendJson(res, 200, { exports: db.exports })
+        const exportsList = await storage.listExports(ws)
+        sendJson(res, 200, { exports: exportsList })
         return
       }
 
       if (pathname.startsWith('/api/exports/') && req.method === 'GET') {
         const ws = resolveRequestWorkspace(req, url, true)
-        const filename = safeDecodeComponent(pathname.slice('/api/exports/'.length))
-        const target = safeResolve(ws.exportsDir, filename)
-        const ext = path.extname(target).toLowerCase()
-        serveFileWithRange(req, res, target, MIME_TYPES[ext] || 'application/octet-stream', 'private, max-age=300')
+        const safeName = extractRouteFilename(pathname, '/api/exports/')
+        const ext = path.extname(safeName).toLowerCase()
+        await storage.serveObjectWithRange({
+          req,
+          res,
+          ws,
+          kind: 'exports',
+          filename: safeName,
+          contentType: MIME_TYPES[ext] || 'application/octet-stream',
+          cacheControl: 'private, max-age=300',
+          resolveSafe: safeResolve,
+          securityHeaders,
+          sendJson,
+        })
         return
       }
 
@@ -1122,6 +1140,12 @@ export function createCapCutServer(options = {}) {
         }
 
         const stat = fs.statSync(outputFile)
+        const outContentType = MIME_TYPES[`.${outExt}`] || 'application/octet-stream'
+        try {
+          await storage.putObjectFromFile(ws, 'exports', outName, outputFile, outContentType, safeResolve)
+        } finally {
+          if (storage.useS3) safeUnlink(outputFile)
+        }
         const wsSuffix = ws.id ? `?ws=${encodeURIComponent(ws.id)}` : ''
         const record = {
           id,
@@ -1134,9 +1158,7 @@ export function createCapCutServer(options = {}) {
           url: `/api/exports/${encodeURIComponent(outName)}${wsSuffix}`,
           createdAt: new Date().toISOString(),
         }
-        const db = readDb(ws.dbFile)
-        db.exports.unshift(record)
-        writeDb(db, ws.dbFile)
+        await storage.addExport(ws, record)
         sendJson(res, 200, { export: record })
         return
       }
@@ -1170,6 +1192,7 @@ export function createCapCutServer(options = {}) {
 
   server.on('close', () => {
     if (ttlTimer) clearInterval(ttlTimer)
+    void storage.close()
   })
 
   return {
@@ -1180,6 +1203,7 @@ export function createCapCutServer(options = {}) {
     dbFile,
     workspacesRoot,
     cleanupExpiredExports,
+    storage,
   }
 }
 

@@ -584,12 +584,18 @@ export async function checkServerHealth(): Promise<{
   online: boolean
   ffmpegAvailable: boolean
   dataDir?: string
+  storage?: { metadata: string; objects: string; persistent: boolean }
 }> {
   try {
     const res = await apiFetch(`${API_BASE}/health`)
     if (res.ok) {
       const data = await res.json()
-      return { online: true, ffmpegAvailable: !!data.ffmpegAvailable, dataDir: data.dataDir }
+      return {
+        online: true,
+        ffmpegAvailable: !!data.ffmpegAvailable,
+        dataDir: data.dataDir,
+        storage: data.storage,
+      }
     }
   } catch {
     // offline

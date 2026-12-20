@@ -423,4 +423,182 @@ describe('CapCut Local Sandbox Server', () => {
     const leftovers = fs.readdirSync(mediaDir).filter((f) => f.includes(uploadId))
     assert.equal(leftovers.length, 0)
   })
+
+  it('persists workspace metadata in PostgreSQL and binary media in S3/R2 when configured', async () => {
+    const cloudDir = fs.mkdtempSync(path.join(TEST_SANDBOX_ROOT, 'cloud-'))
+    const pgRows = {
+      projects: new Map(),
+      media: new Map(),
+      exports: new Map(),
+    }
+    const fakePgPool = {
+      async query(sql, params = []) {
+        const q = sql.trim()
+        if (q.startsWith('CREATE TABLE')) return { rows: [] }
+        if (q.includes('INSERT INTO capcut_projects')) {
+          pgRows.projects.set(`${params[0]}::${params[1]}`, { ws: params[0], id: params[1], data: JSON.parse(params[2]) })
+          return { rows: [] }
+        }
+        if (q.startsWith('SELECT data FROM capcut_projects WHERE workspace_id = $1 AND id = $2')) {
+          const hit = pgRows.projects.get(`${params[0]}::${params[1]}`)
+          return { rows: hit ? [{ data: hit.data }] : [] }
+        }
+        if (q.startsWith('SELECT data FROM capcut_projects WHERE workspace_id = $1 ORDER')) {
+          const rows = Array.from(pgRows.projects.values())
+            .filter((r) => r.ws === params[0])
+            .map((r) => ({ data: r.data }))
+          return { rows }
+        }
+        if (q.startsWith('DELETE FROM capcut_projects')) {
+          pgRows.projects.delete(`${params[0]}::${params[1]}`)
+          return { rows: [] }
+        }
+        if (q.includes('INSERT INTO capcut_media')) {
+          pgRows.media.set(`${params[0]}::${params[1]}`, { ws: params[0], storedName: params[1], data: JSON.parse(params[3]) })
+          return { rows: [] }
+        }
+        if (q.startsWith('SELECT data FROM capcut_media WHERE workspace_id = $1 ORDER')) {
+          const rows = Array.from(pgRows.media.values())
+            .filter((r) => r.ws === params[0])
+            .map((r) => ({ data: r.data }))
+          return { rows }
+        }
+        if (q.startsWith('DELETE FROM capcut_media')) {
+          pgRows.media.delete(`${params[0]}::${params[1]}`)
+          return { rows: [] }
+        }
+        return { rows: [] }
+      },
+      async end() {},
+    }
+
+    const s3Objects = new Map()
+    const fakeS3Client = {
+      async send(cmd) {
+        const name = cmd.constructor?.name
+        const { Bucket, Key, Body, ContentType, Range } = cmd.input || {}
+        if (name === 'PutObjectCommand') {
+          const chunks = []
+          for await (const chunk of Body) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+          s3Objects.set(`${Bucket}/${Key}`, { buf: Buffer.concat(chunks), contentType: ContentType })
+          return {}
+        }
+        if (name === 'GetObjectCommand') {
+          const obj = s3Objects.get(`${Bucket}/${Key}`)
+          if (!obj) {
+            const err = new Error('NoSuchKey')
+            err.name = 'NoSuchKey'
+            err.$metadata = { httpStatusCode: 404 }
+            throw err
+          }
+          if (Range) {
+            const m = /bytes=(\d+)-(\d*)/.exec(Range)
+            const start = Number(m[1])
+            const end = m[2] ? Math.min(obj.buf.length - 1, Number(m[2])) : obj.buf.length - 1
+            const slice = obj.buf.subarray(start, end + 1)
+            return {
+              Body: [slice],
+              ContentType: obj.contentType,
+              ContentLength: slice.length,
+              ContentRange: `bytes ${start}-${end}/${obj.buf.length}`,
+            }
+          }
+          return {
+            Body: [obj.buf],
+            ContentType: obj.contentType,
+            ContentLength: obj.buf.length,
+          }
+        }
+        if (name === 'DeleteObjectCommand') {
+          s3Objects.delete(`${Bucket}/${Key}`)
+          return {}
+        }
+        return {}
+      },
+      destroy() {},
+    }
+
+    const cloudSrv = createCapCutServer({
+      dataDir: cloudDir,
+      pgPool: fakePgPool,
+      s3Client: fakeS3Client,
+      s3Bucket: 'capcut-r2-test',
+    })
+    await new Promise((r) => cloudSrv.server.listen(0, '127.0.0.1', r))
+    const cloudUrl = `http://127.0.0.1:${cloudSrv.server.address().port}`
+
+    try {
+      const health = await (await fetch(`${cloudUrl}/api/health`)).json()
+      assert.deepEqual(health.storage, { metadata: 'postgres', objects: 's3', persistent: true })
+
+      const wsA = 'ws-cloud-user-alpha-01'
+      const wsB = 'ws-cloud-user-beta-02'
+      await fetch(`${cloudUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': wsA },
+        body: JSON.stringify({ id: 'p-cloud-1', name: 'Cloud Project A' }),
+      })
+      const listA = await (await fetch(`${cloudUrl}/api/projects`, { headers: { 'X-Workspace-Id': wsA } })).json()
+      const listB = await (await fetch(`${cloudUrl}/api/projects`, { headers: { 'X-Workspace-Id': wsB } })).json()
+      assert.equal(listA.projects.length, 1)
+      assert.equal(listA.projects[0].name, 'Cloud Project A')
+      assert.equal(listB.projects.length, 0)
+
+      // Chunked upload should stream into R2/S3 and remove local /tmp staging files
+      const c0 = Buffer.from('R2-PERSIST-')
+      const c1 = Buffer.from('VIDEO-BYTES-99')
+      const upId = 'cloudchunk01'
+      await fetch(`${cloudUrl}/api/media/chunk`, {
+        method: 'POST',
+        headers: {
+          'X-Workspace-Id': wsA,
+          'X-Upload-Id': upId,
+          'X-Chunk-Index': '0',
+          'X-Total-Chunks': '2',
+          'X-Filename': 'durable.mp4',
+          'X-Mime-Type': 'video/mp4',
+        },
+        body: c0,
+      })
+      const finalChunkRes = await fetch(`${cloudUrl}/api/media/chunk`, {
+        method: 'POST',
+        headers: {
+          'X-Workspace-Id': wsA,
+          'X-Upload-Id': upId,
+          'X-Chunk-Index': '1',
+          'X-Total-Chunks': '2',
+          'X-Filename': 'durable.mp4',
+          'X-Mime-Type': 'video/mp4',
+        },
+        body: c1,
+      })
+      const finalJson = await finalChunkRes.json()
+      assert.equal(finalJson.complete, true)
+      assert.equal(s3Objects.size, 1)
+
+      // Staging dir inside local disk must be empty after S3 upload
+      const wsMediaDir = path.join(cloudDir, 'workspaces', wsA, 'media')
+      assert.equal(fs.readdirSync(wsMediaDir).length, 0)
+
+      // Stream partial byte range directly from S3/R2
+      const rangeRes = await fetch(`${cloudUrl}${finalJson.media.url}`, {
+        headers: { Range: 'bytes=3-9' },
+      })
+      assert.equal(rangeRes.status, 206)
+      assert.equal(await rangeRes.text(), 'PERSIST')
+
+      // Delete removes from both S3/R2 and PostgreSQL
+      const delRes = await fetch(`${cloudUrl}/api/media/${encodeURIComponent(finalJson.media.storedName)}`, {
+        method: 'DELETE',
+        headers: { 'X-Workspace-Id': wsA },
+      })
+      assert.equal(delRes.status, 200)
+      assert.equal(s3Objects.size, 0)
+      const mediaAfter = await (await fetch(`${cloudUrl}/api/media`, { headers: { 'X-Workspace-Id': wsA } })).json()
+      assert.equal(mediaAfter.media.length, 0)
+    } finally {
+      await new Promise((r) => cloudSrv.server.close(r))
+      fs.rmSync(cloudDir, { recursive: true, force: true })
+    }
+  })
 })

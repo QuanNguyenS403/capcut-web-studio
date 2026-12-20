@@ -239,6 +239,7 @@ export function App() {
 
   const [serverOnline, setServerOnline] = useState(false)
   const [ffmpegAvailable, setFfmpegAvailable] = useState(false)
+  const [storageInfo, setStorageInfo] = useState<{ metadata: string; objects: string; persistent: boolean } | undefined>(undefined)
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
   const [saveStorage, setSaveStorage] = useState<'server' | 'local' | 'both' | 'none'>('local')
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -271,6 +272,7 @@ export function App() {
       if (!mounted) return
       setServerOnline(h.online)
       setFfmpegAvailable(h.ffmpegAvailable)
+      setStorageInfo(h.storage)
     })
     loadProjectsLocally().then((saved) => {
       if (!mounted || saved.length === 0) return
@@ -2402,6 +2404,7 @@ export function App() {
         project={project}
         serverOnline={serverOnline}
         ffmpegAvailable={ffmpegAvailable}
+        storageInfo={storageInfo}
         brokenMediaIds={brokenMediaIds}
         hasRecoverySnapshot={Boolean(recoverySnapshot)}
         onClose={() => setDiagnosticsOpen(false)}

@@ -9,13 +9,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
   && rm -rf /var/lib/apt/lists/* \
   && corepack enable && corepack prepare pnpm@10 --activate
 
-COPY package.json ./
+COPY package.json pnpm-lock.yaml ./
 COPY app/package.json app/pnpm-lock.yaml ./app/
 
 RUN pnpm --dir app install --frozen-lockfile --ignore-scripts
 
 COPY app ./app
-RUN pnpm --dir app build
+RUN pnpm --dir app build && pnpm install --prod --frozen-lockfile --ignore-scripts
 
 FROM node:22-bookworm-slim AS runtime
 
@@ -25,7 +25,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg espeak-n
   && rm -rf /var/lib/apt/lists/* \
   && groupadd -r capcut && useradd -r -g capcut -m capcut
 
-COPY package.json ./
+COPY package.json pnpm-lock.yaml ./
+COPY --from=builder /app/node_modules ./node_modules
 COPY server ./server
 COPY --from=builder /app/app/dist ./app/dist
 
@@ -43,7 +44,7 @@ ENV ALLOWED_ORIGIN=*
 ENV MAX_UPLOAD_MB=512
 ENV MAX_CONCURRENT_EXPORTS=2
 ENV MAX_QUEUED_EXPORTS=4
-ENV EXPORT_TTL_HOURS=24
+ENV EXPORT_TTL_HOURS=0
 
 EXPOSE 4177
 
