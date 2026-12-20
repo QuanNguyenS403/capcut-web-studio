@@ -21,8 +21,10 @@ import {
 } from './compositor'
 import {
   addAdjustmentLayerClip,
+  applyTransitionToJunction,
   compoundClipsInProject,
   computeStaggeredOverlayPosition,
+  createBlankProject,
   createStarterProject,
   deleteClipFromProject,
   deleteLeftOfPlayhead,
@@ -31,9 +33,17 @@ import {
   duplicateClipInProject,
   exportProjectCaptions,
   findNonOverlappingTrack,
+  findTrackJunctions,
+  getProjectDuration,
+  mergeAdjacentTextClips,
+  migrateProjectToV2,
+  parseCaptionsFile,
   parseSrtCaptions,
+  relinkMediaAsset,
+  removeJunctionTransition,
   splitClipAtTime,
   uncompoundClipInProject,
+  updateJunctionTransition,
 } from './projectUtils'
 import {
   audioBufferToWavBlob,
@@ -44,7 +54,15 @@ import {
 } from './audioEngine'
 import { trackPatchAcrossFrames, trackPointsToKeyframes } from './tracker'
 import { generateSfxUrl } from './sampleGenerator'
-import { createDefaultClip, DEFAULT_ADJUSTMENTS } from '../types/editor'
+import {
+  createLegacyProjectFixtureF5,
+  createTestFixtureF0,
+  createTestFixtureF1,
+  createTestFixtureF2,
+  createTestFixtureF3,
+  SAMPLE_CAPTIONS_F4,
+} from './testFixtures'
+import { clipContainsTime, createDefaultClip, DEFAULT_ADJUSTMENTS } from '../types/editor'
 
 describe('Concat Sanitized Catalog', () => {
   it('loads all 158 Concat effects/filters and 45 text presets', () => {
@@ -597,5 +615,117 @@ describe('Upgraded Audio, Tracking, Detach & Compound Engines', () => {
     expect(afterLeft.tracks[0].clips[0].duration).toBe(4.5)
     const afterRight = deleteRightOfPlayhead(afterLeft, target.id, 4.0)
     expect(afterRight.tracks[0].clips[0].duration).toBe(2.5)
+  })
+})
+
+describe('CapCut Web Plan Fixtures (F0–F5), Migration, Junction Transitions & Relink', () => {
+  it('F0 blank project starts completely empty with zero demo media/clips/markers', () => {
+    const f0 = createTestFixtureF0()
+    expect(f0.schemaVersion).toBe(2)
+    expect(f0.media.length).toBe(0)
+    expect(f0.markers.length).toBe(0)
+    expect(f0.tracks.flatMap((t) => t.clips).length).toBe(0)
+    expect(getProjectDuration(f0)).toBe(0)
+    expect(createBlankProject('9:16').width).toBe(1080)
+  })
+
+  it('F1 and F3 fixtures construct exact dimensions, Vietnamese text, and markers', () => {
+    const f1 = createTestFixtureF1()
+    expect(f1.width).toBe(1080)
+    expect(f1.height).toBe(1920)
+    expect(getProjectDuration(f1)).toBe(5)
+
+    const f3 = createTestFixtureF3()
+    expect(f3.markers.map((m) => m.time)).toEqual([1.5, 3.5])
+    expect(f3.tracks.flatMap((t) => t.clips).some((c) => c.text?.content === 'Cà phê sáng ở Hà Nội')).toBe(true)
+  })
+
+  it('F2 junction transitions bind A|B without duplicating, update on split, and clean up on delete', () => {
+    const f2 = createTestFixtureF2()
+    const junctions = findTrackJunctions(f2)
+    expect(junctions.length).toBe(1)
+    expect(junctions[0].boundaryTime).toBe(5)
+
+    const res1 = applyTransitionToJunction(f2, junctions[0].trackId, 'f2-clip-a', 'f2-clip-b', 'capcut.cross-dissolve', 'Cross Dissolve', 0.6)
+    expect(res1.project.transitions?.length).toBe(1)
+
+    // Applying again on the same junction replaces instead of stacking duplicates
+    const res2 = applyTransitionToJunction(res1.project, junctions[0].trackId, 'f2-clip-a', 'f2-clip-b', 'capcut.flash-white', 'White Flash', 0.8)
+    expect(res2.project.transitions?.length).toBe(1)
+    expect(res2.project.transitions?.[0].transitionId).toBe('capcut.flash-white')
+
+    // Updating duration and removing works cleanly
+    const updated = updateJunctionTransition(res2.project, res2.transition!.id, { duration: 1.0 })
+    expect(updated.transitions?.[0].duration).toBe(1.0)
+
+    // Splitting A shifts leftClipId to the new right half of A
+    const splitRes = splitClipAtTime(updated, 'f2-clip-a', 2.0)
+    expect(splitRes.rightClipId).toBeTruthy()
+    expect(splitRes.project.transitions?.[0].leftClipId).toBe(splitRes.rightClipId)
+
+    // Deleting B cleans up the junction transition
+    const afterDel = deleteClipFromProject(splitRes.project, 'f2-clip-b')
+    expect(afterDel.transitions?.length).toBe(0)
+
+    const removed = removeJunctionTransition(updated, res2.transition!.id)
+    expect(removed.transitions?.length).toBe(0)
+  })
+
+  it('uses half-open [start, end) semantics so adjacent clips do not overlap at boundary', () => {
+    expect(clipContainsTime(0, 5, 0)).toBe(true)
+    expect(clipContainsTime(0, 5, 4.999)).toBe(true)
+    expect(clipContainsTime(0, 5, 5)).toBe(false)
+    expect(clipContainsTime(5, 5, 5)).toBe(true)
+  })
+
+  it('F4 parses SRT, VTT, ASS, LRC with Vietnamese UTF-8 and merges adjacent captions', () => {
+    const srtRes = parseCaptionsFile(SAMPLE_CAPTIONS_F4.srt, 'test.srt', 'tr-t')
+    expect(srtRes.format).toBe('srt')
+    expect(srtRes.clips.length).toBe(2)
+    expect(srtRes.clips[0].text?.content).toContain('Hà Nội')
+
+    const vttRes = parseCaptionsFile(SAMPLE_CAPTIONS_F4.vtt, 'test.vtt', 'tr-t')
+    expect(vttRes.format).toBe('vtt')
+    expect(vttRes.clips.length).toBe(2)
+
+    const assRes = parseCaptionsFile(SAMPLE_CAPTIONS_F4.ass, 'test.ass', 'tr-t')
+    expect(assRes.format).toBe('ass')
+    expect(assRes.clips.length).toBe(2)
+    expect(assRes.warnings.length).toBeGreaterThan(0)
+
+    const lrcRes = parseCaptionsFile(SAMPLE_CAPTIONS_F4.lrc, 'song.lrc', 'tr-t')
+    expect(lrcRes.format).toBe('lrc')
+    expect(lrcRes.clips.length).toBe(2)
+
+    const badRes = parseCaptionsFile(SAMPLE_CAPTIONS_F4.invalid, 'bad.srt', 'tr-t')
+    expect(badRes.clips.length).toBe(0)
+
+    const proj = createBlankProject()
+    proj.tracks.push({ id: 'tr-t', name: 'Text', type: 'text', muted: false, hidden: false, locked: false, clips: srtRes.clips })
+    const merged = mergeAdjacentTextClips(proj, srtRes.clips[0].id, srtRes.clips[1].id)
+    expect(merged.tracks[1].clips.length).toBe(1)
+    expect(merged.tracks[1].clips[0].text?.content).toContain('Xin chào buổi sáng')
+    expect(merged.tracks[1].clips[0].text?.content).toContain('nhiều nắng')
+  })
+
+  it('F5 migrates legacy project idempotently, preserves unknown fields, and relinks missing media', () => {
+    const rawF5 = createLegacyProjectFixtureF5()
+    const mig1 = migrateProjectToV2(rawF5)
+    expect(mig1.migrated).toBe(true)
+    expect(mig1.project.schemaVersion).toBe(2)
+    expect(mig1.project.unknownFields?.customLegacyPluginData).toEqual({ preserveMe: true, version: '0.9' })
+    expect(mig1.warnings.length).toBeGreaterThan(0)
+
+    // Idempotent second pass
+    const mig2 = migrateProjectToV2(mig1.project)
+    expect(mig2.migrated).toBe(false)
+    expect(mig2.project.tracks.length).toBe(mig1.project.tracks.length)
+
+    // Relink preserves clip timing & legacy transitionIn
+    const relinked = relinkMediaAsset(mig1.project, 'missing-media-1', '/api/media/recovered.mp4', 'recovered.mp4', 8)
+    expect(relinked.media[0].src).toBe('/api/media/recovered.mp4')
+    expect(relinked.tracks[0].clips[0].src).toBe('/api/media/recovered.mp4')
+    expect(relinked.tracks[0].clips[0].duration).toBe(4)
+    expect(relinked.tracks[0].clips[0].transitionIn?.id).toBe('capcut.cross-dissolve')
   })
 })

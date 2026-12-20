@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react'
-import { CheckCircle2, Crown, Download, Film, Loader2, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Crown, Download, Film, Loader2, RefreshCw, X } from 'lucide-react'
 import { renderTimelineAudioWav } from '../../engine/audioEngine'
 import { computeSourceTime, renderProjectFrame, type MediaElementCache } from '../../engine/compositor'
 import { apiFetch } from '../../engine/db'
-import type { Project } from '../../types/editor'
+import type { Project, UiPreferences } from '../../types/editor'
 
 interface ExportModalProps {
   open: boolean
   project: Project
+  uiPrefs?: UiPreferences
   duration: number
   mediaCache: MediaElementCache
   ffmpegAvailable: boolean
@@ -38,15 +39,21 @@ async function seekVideoTo(video: HTMLVideoElement, targetTime: number): Promise
 export const ExportModal: React.FC<ExportModalProps> = ({
   open,
   project,
+  uiPrefs,
   duration,
   mediaCache,
   ffmpegAvailable,
   onClose,
 }) => {
+  const isLegacy = uiPrefs?.uiMode === 'legacy'
   const [filename, setFilename] = useState(project.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'capcut_export')
-  const [format, setFormat] = useState<'mp4' | 'webm' | 'mov' | 'gif' | 'mp3' | 'wav'>('mp4')
+  const [format, setFormat] = useState<'mp4' | 'webm' | 'mov' | 'gif' | 'mp3' | 'wav'>(() =>
+    ffmpegAvailable ? 'mp4' : 'webm'
+  )
   const [resolution, setResolution] = useState<'720p' | '1080p' | '2k' | '4k'>('1080p')
-  const [fps, setFps] = useState<24 | 30 | 60>(30)
+  const [fps, setFps] = useState<24 | 30 | 60>(() =>
+    project.fps === 24 || project.fps === 60 ? project.fps : 30
+  )
   const [quality, setQuality] = useState<'low' | 'recommended' | 'high' | 'lossless'>('high')
   const [exporting, setExporting] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -54,17 +61,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [downloadName, setDownloadName] = useState<string>('')
   const [exportNote, setExportNote] = useState<string | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
+  const [cancelled, setCancelled] = useState(false)
+
+  const cancelRef = useRef(false)
+  const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     if (open) {
-      setFilename(project.name.replace(/[^a-zA-Z0-9_-]/g, '_') || 'capcut_export')
+      setFilename(project.name.replace(/[^\p{L}\p{N}_-]+/gu, '_') || 'capcut_export')
+      setFormat(ffmpegAvailable ? 'mp4' : 'webm')
       setDownloadUrl(null)
       setDownloadName('')
       setExportNote(null)
       setExportError(null)
+      setCancelled(false)
       setProgress(0)
+      cancelRef.current = false
     }
-  }, [open, project.id, project.name])
+  }, [open, project.id, project.name, ffmpegAvailable])
 
   if (!open) return null
 
@@ -87,8 +101,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   }
 
   const targetDims = getTargetDimensions()
+  const bps =
+    quality === 'lossless' ? 18_000_000 : quality === 'high' ? 10_000_000 : quality === 'recommended' ? 6_500_000 : 3_500_000
+  const estMb = Math.max(0.2, ((Math.max(1, duration) * bps) / 8 / (1024 * 1024))).toFixed(1)
+
+  const handleCancelExport = () => {
+    cancelRef.current = true
+    abortRef.current?.abort()
+  }
 
   const handleStartExport = async () => {
+    if (duration <= 0) {
+      setExportError(isLegacy ? 'Add at least one clip before exporting.' : 'Hãy thêm ít nhất một đoạn vào timeline trước khi xuất.')
+      return
+    }
+    cancelRef.current = false
+    abortRef.current = new AbortController()
+    setCancelled(false)
     setExporting(true)
     setProgress(5)
     setDownloadUrl(null)
@@ -97,16 +126,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     try {
       const { width, height } = targetDims
-      const exportProj: Project = { ...project, width, height, fps }
+      // Lock project snapshot at start (Section 4.6)
+      const snapshot = structuredClone(project)
+      const exportProj: Project = { ...snapshot, width, height, fps }
 
-      // 1. Offline multi-track audio mix (WebAudio OfflineAudioContext -> 44.1kHz stereo WAV)
       const { wavBlob, hasAudio } = await renderTimelineAudioWav(exportProj, duration)
+      if (cancelRef.current) throw new Error('CANCELLED')
       setProgress(12)
 
-      // Fast-path: Audio-only export (MP3 / WAV)
       if (format === 'mp3' || format === 'wav') {
         if (!wavBlob || !hasAudio) {
-          setExportError('No unmuted audio clips or video soundtracks found on the timeline.')
+          setExportError(isLegacy ? 'No unmuted audio clips found.' : 'Không có đoạn âm thanh nào đang bật tiếng trên timeline.')
           setExporting(false)
           return
         }
@@ -115,6 +145,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         try {
           const res = await apiFetch('/api/export/render', {
             method: 'POST',
+            signal: abortRef.current.signal,
             headers: {
               'X-Filename': filename,
               'X-Export-Format': format,
@@ -127,54 +158,57 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             const data = await res.json()
             setDownloadUrl(data.export.url)
             setDownloadName(data.export.filename || `${filename}.${format}`)
-            setExportNote(`Audio mixed & saved inside D:\\Capcut\\data\\exports\\${data.export.filename}`)
+            setExportNote(
+              isLegacy
+                ? `Audio mixed & saved inside D:\\Capcut\\data\\exports\\${data.export.filename}`
+                : `Đã lưu tại máy chủ cục bộ: ${data.export.filename}`
+            )
             setProgress(100)
             setExporting(false)
             return
           }
           const errJson = await res.json().catch(() => null)
           serverReason = errJson?.error ? ` (${errJson.error})` : ` (HTTP ${res.status})`
-        } catch {
-          // Offline browser fallback
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
         }
+        if (wavBlob.size === 0) throw new Error('Tệp âm thanh xuất bị rỗng')
         setDownloadUrl(URL.createObjectURL(wavBlob))
         setDownloadName(`${filename}.wav`)
-        setExportNote(`Audio mixed locally in browser as WAV${serverReason}`)
+        setExportNote(isLegacy ? `Audio mixed locally as WAV${serverReason}` : `Đã xuất trực tiếp trên thiết bị (.wav)${serverReason}`)
         setProgress(100)
         setExporting(false)
         return
       }
 
-      // 2. Upload mixed audio track to sandbox server for FFmpeg muxing
       let audioFileHeader = ''
       if (wavBlob && hasAudio) {
         try {
           const audioRes = await apiFetch('/api/export/upload-audio', {
             method: 'POST',
+            signal: abortRef.current.signal,
             body: wavBlob,
           })
           if (audioRes.ok) {
             const audioJson = await audioRes.json()
             audioFileHeader = audioJson.audioFile || ''
           }
-        } catch {
-          // ignore if running without Node server
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
         }
       }
 
-      // 3. Render video frames to offscreen canvas & record stream
       const off = document.createElement('canvas')
       off.width = width
       off.height = height
-      const ctx = off.getContext('2d')!
+      const ctx = off.getContext('2d')
+      if (!ctx) throw new Error('Không thể khởi tạo bộ vẽ xuất video')
       const stream = off.captureStream(fps)
 
-      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9'
-        : 'video/webm'
+      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm'
       const recorder = new MediaRecorder(stream, {
         mimeType: mime,
-        videoBitsPerSecond: quality === 'lossless' ? 18_000_000 : quality === 'high' ? 10_000_000 : 5_000_000,
+        videoBitsPerSecond: bps,
       })
 
       const chunks: Blob[] = []
@@ -185,7 +219,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }))
       })
 
-      // Pause live video elements before deterministic frame stepping
       mediaCache.videos.forEach((v) => {
         if (!v.paused) v.pause()
       })
@@ -196,16 +229,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const startWall = performance.now()
 
       for (let f = 0; f <= totalFrames; f++) {
+        if (cancelRef.current) {
+          try { recorder.stop() } catch {}
+          await doneBlobPromise
+          throw new Error('CANCELLED')
+        }
         const t = Math.min(duration, f / fps)
-        // Seek any active video clips to exact source timestamp before drawing
         for (const tr of exportProj.tracks) {
           if (tr.hidden || tr.type === 'audio') continue
           for (const clip of tr.clips) {
-            if (clip.kind === 'video' && clip.src && t >= clip.start && t <= clip.start + clip.duration) {
+            if (clip.kind === 'video' && clip.src && t >= clip.start && t < clip.start + clip.duration) {
               const v = mediaCache.videos.get(clip.src)
-              if (v) {
-                await seekVideoTo(v, computeSourceTime(clip, t - clip.start))
-              }
+              if (v) await seekVideoTo(v, computeSourceTime(clip, t - clip.start))
             }
           }
         }
@@ -220,6 +255,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
       recorder.stop()
       const rawBlob = await doneBlobPromise
+      if (cancelRef.current) throw new Error('CANCELLED')
+      if (!rawBlob || rawBlob.size === 0) {
+        throw new Error('Tệp video xuất ra không có dữ liệu (0 byte)')
+      }
       setProgress(90)
 
       let serverReason = ''
@@ -237,6 +276,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         const res = await apiFetch('/api/export/render', {
           method: 'POST',
+          signal: abortRef.current.signal,
           headers,
           body: rawBlob,
         })
@@ -245,7 +285,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           setDownloadUrl(data.export.url)
           setDownloadName(data.export.filename || `${filename}.${format}`)
           setExportNote(
-            `Saved locally inside D:\\Capcut\\data\\exports\\${data.export.filename}${hasAudio ? ' (with mixed audio)' : ''}`
+            isLegacy
+              ? `Saved locally inside D:\\Capcut\\data\\exports\\${data.export.filename}`
+              : `Đã xuất và lưu tại máy chủ cục bộ: ${data.export.filename} (${(data.export.size / (1024 * 1024)).toFixed(2)} MB)`
           )
           setProgress(100)
           setExporting(false)
@@ -253,165 +295,254 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         const errJson = await res.json().catch(() => null)
         serverReason = errJson?.error ? ` (${errJson.error})` : ` (HTTP ${res.status})`
-      } catch {
-        // Fallback to direct client-side download
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
       }
 
       const url = URL.createObjectURL(rawBlob)
       setDownloadUrl(url)
       setDownloadName(`${filename}.webm`)
-      setExportNote(`Rendered locally in browser as WebM${serverReason}`)
+      setExportNote(
+        isLegacy
+          ? `Rendered locally in browser as WebM${serverReason}`
+          : `Đã xuất trực tiếp trên thiết bị (.webm · ${(rawBlob.size / (1024 * 1024)).toFixed(2)} MB)${serverReason}`
+      )
       setProgress(100)
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Export failed')
+      if (err instanceof Error && err.message === 'CANCELLED') {
+        setCancelled(true)
+        setProgress(0)
+      } else {
+        setExportError(err instanceof Error ? err.message : 'Xuất video thất bại')
+      }
     } finally {
       setExporting(false)
+      abortRef.current = null
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Export Video Studio"
-        className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-2xl bg-[#18181c] border border-white/15 shadow-2xl overflow-hidden"
+        aria-label={isLegacy ? 'Export Video Studio' : 'Xuất video'}
+        style={
+          isLegacy
+            ? undefined
+            : {
+                backgroundColor: 'var(--cc-surface-elevated)',
+                borderColor: 'var(--cc-border)',
+                color: 'var(--cc-text-primary)',
+              }
+        }
+        className={`w-full max-w-lg max-h-[90dvh] flex flex-col rounded-2xl border shadow-2xl overflow-hidden ${
+          isLegacy ? 'bg-[#18181c] border-white/15 text-white' : ''
+        }`}
       >
-        <div className="px-4 sm:px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+        <div
+          className="px-4 sm:px-5 py-3.5 border-b flex items-center justify-between gap-2 shrink-0"
+          style={isLegacy ? { borderColor: 'rgba(255,255,255,0.08)' } : { borderColor: 'var(--cc-border)' }}
+        >
           <div className="flex items-center flex-wrap gap-2 min-w-0">
-            <Film className="w-4 h-4 text-[#00E5FF] shrink-0" />
-            <h2 className="text-sm font-bold text-white">Export Video Studio</h2>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#00C4CC]/20 text-[#00E5FF] font-semibold flex items-center gap-1 whitespace-nowrap">
-              <Crown className="w-2.5 h-2.5" /> 4K UNLOCKED · NO WATERMARK
-            </span>
+            <Film className="w-4 h-4 text-[#00C4CC] shrink-0" />
+            <h2 className="text-sm font-bold">{isLegacy ? 'Export Video Studio' : 'Xuất video'}</h2>
+            {isLegacy && (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#00C4CC]/20 text-[#00E5FF] font-semibold flex items-center gap-1">
+                <Crown className="w-2.5 h-2.5" /> 4K UNLOCKED
+              </span>
+            )}
           </div>
-          <button onClick={onClose} aria-label="Close Export Modal" className="cursor-pointer p-1 rounded hover:bg-white/10 text-zinc-400 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isLegacy ? 'Close Export Modal' : 'Đóng hộp thoại xuất'}
+            className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-70 hover:opacity-100 shrink-0"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+          {!isLegacy && !ffmpegAvailable && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+              <span>Máy chủ FFmpeg đang ngoại tuyến: trình duyệt chỉ xuất trực tiếp định dạng WebM hoặc WAV.</span>
+            </div>
+          )}
+
           <div className="space-y-1">
-            <label className="text-zinc-300 font-medium">File Name</label>
+            <label className="font-semibold">{isLegacy ? 'File Name' : 'Tên tệp'}</label>
             <input
               value={filename}
               onChange={(e) => setFilename(e.target.value)}
-              className="w-full bg-zinc-950 text-white px-3 py-2 rounded-lg border border-white/10 focus:border-cyan-500 outline-none"
+              disabled={exporting}
+              style={isLegacy ? undefined : { backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}
+              className={`w-full px-3 py-2 rounded-lg border outline-none focus:border-[#00C4CC] ${isLegacy ? 'bg-zinc-950 text-white border-white/10' : ''}`}
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-zinc-300 font-medium">Format</label>
+              <label className="font-semibold">{isLegacy ? 'Format' : 'Định dạng'}</label>
               <select
                 value={format}
+                disabled={exporting}
                 onChange={(e) => setFormat(e.target.value as typeof format)}
-                className="w-full bg-zinc-950 text-white px-3 py-2 rounded-lg border border-white/10"
+                style={isLegacy ? undefined : { backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}
+                className={`w-full px-3 py-2 rounded-lg border ${isLegacy ? 'bg-zinc-950 text-white border-white/10' : ''}`}
               >
-                <option value="mp4">MP4 (H.264 + AAC){ffmpegAvailable ? ' · FFmpeg 9.1' : ''}</option>
-                <option value="mov">MOV (QuickTime)</option>
+                {ffmpegAvailable && <option value="mp4">MP4 (H.264 + AAC)</option>}
+                {ffmpegAvailable && <option value="mov">MOV (QuickTime)</option>}
                 <option value="webm">WebM (VP9 + Opus)</option>
-                <option value="gif">Animated GIF</option>
-                <option value="mp3">Audio Only (MP3)</option>
-                <option value="wav">Audio Only (WAV)</option>
+                {ffmpegAvailable && <option value="gif">Ảnh động GIF</option>}
+                {ffmpegAvailable && <option value="mp3">Chỉ âm thanh (MP3)</option>}
+                <option value="wav">Chỉ âm thanh (WAV)</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label className="text-zinc-300 font-medium">
-                Resolution ({targetDims.width}×{targetDims.height})
+              <label className="font-semibold">
+                {isLegacy ? `Resolution (${targetDims.width}×${targetDims.height})` : `Độ phân giải (${targetDims.width}×${targetDims.height})`}
               </label>
               <select
                 value={resolution}
+                disabled={exporting}
                 onChange={(e) => setResolution(e.target.value as typeof resolution)}
-                className="w-full bg-zinc-950 text-white px-3 py-2 rounded-lg border border-white/10"
+                style={isLegacy ? undefined : { backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}
+                className={`w-full px-3 py-2 rounded-lg border ${isLegacy ? 'bg-zinc-950 text-white border-white/10' : ''}`}
               >
                 <option value="720p">720p HD</option>
                 <option value="1080p">1080p Full HD</option>
-                <option value="2k">1440p 2K QHD</option>
-                <option value="4k">2160p 4K Ultra HD</option>
+                <option value="2k">1440p 2K</option>
+                <option value="4k">{isLegacy ? '2160p 4K Ultra HD' : '2160p 4K'}</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label className="text-zinc-300 font-medium">Frame Rate</label>
+              <label className="font-semibold">{isLegacy ? 'Frame Rate' : 'Tốc độ khung hình'}</label>
               <select
                 value={fps}
+                disabled={exporting}
                 onChange={(e) => setFps(Number(e.target.value) as 24 | 30 | 60)}
-                className="w-full bg-zinc-950 text-white px-3 py-2 rounded-lg border border-white/10"
+                style={isLegacy ? undefined : { backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}
+                className={`w-full px-3 py-2 rounded-lg border ${isLegacy ? 'bg-zinc-950 text-white border-white/10' : ''}`}
               >
-                <option value={24}>24 fps (Cinema)</option>
-                <option value={30}>30 fps (Standard)</option>
-                <option value={60}>60 fps (Ultra Smooth)</option>
+                <option value={24}>24 fps</option>
+                <option value={30}>30 fps</option>
+                <option value={60}>60 fps</option>
               </select>
             </div>
 
             <div className="space-y-1">
-              <label className="text-zinc-300 font-medium">Quality / Bitrate</label>
+              <label className="font-semibold">{isLegacy ? 'Quality / Bitrate' : 'Chất lượng'}</label>
               <select
                 value={quality}
+                disabled={exporting}
                 onChange={(e) => setQuality(e.target.value as typeof quality)}
-                className="w-full bg-zinc-950 text-white px-3 py-2 rounded-lg border border-white/10"
+                style={isLegacy ? undefined : { backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}
+                className={`w-full px-3 py-2 rounded-lg border ${isLegacy ? 'bg-zinc-950 text-white border-white/10' : ''}`}
               >
-                <option value="low">Compact (Fast)</option>
-                <option value="recommended">Recommended</option>
-                <option value="high">High Bitrate</option>
-                <option value="lossless">Master Lossless</option>
+                <option value="low">{isLegacy ? 'Compact (Fast)' : 'Thấp (Nhanh)'}</option>
+                <option value="recommended">{isLegacy ? 'Recommended' : 'Đề xuất'}</option>
+                <option value="high">{isLegacy ? 'High Bitrate' : 'Cao'}</option>
+                <option value="lossless">{isLegacy ? 'Master Lossless' : 'Tối đa'}</option>
               </select>
             </div>
           </div>
 
+          {!isLegacy && (
+            <div className="p-2.5 rounded-xl border flex items-center justify-between text-[11px]" style={{ backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}>
+              <span>Nơi lưu: {ffmpegAvailable ? 'Máy chủ cục bộ & Thiết bị' : 'Thiết bị (Trình duyệt)'}</span>
+              <span className="font-mono">Ước tính ~{estMb} MB · {duration.toFixed(1)}s</span>
+            </div>
+          )}
+
           {exporting && (
             <div className="space-y-1.5 pt-1">
-              <div className="flex justify-between text-cyan-300 font-medium">
+              <div className="flex justify-between text-[#00A8B0] font-semibold">
                 <span className="flex items-center gap-1.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Rendering & Encoding locally...
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> {isLegacy ? 'Rendering & Encoding locally...' : 'Đang kết xuất...'}
                 </span>
                 <span>{progress}%</span>
               </div>
-              <div className="h-2 bg-zinc-900 rounded-full overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-cyan-400 to-teal-300 transition-all" style={{ width: `${progress}%` }} />
+              <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: isLegacy ? '#18181b' : 'var(--cc-surface-muted)' }}>
+                <div className="h-full bg-[#00C4CC] transition-all" style={{ width: `${progress}%` }} />
               </div>
             </div>
           )}
 
+          {cancelled && !exporting && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-300 flex items-center justify-between">
+              <span>Đã hủy quá trình xuất.</span>
+              <button type="button" onClick={handleStartExport} className="cursor-pointer font-semibold flex items-center gap-1 hover:underline">
+                <RefreshCw className="w-3 h-3" /> Thử lại
+              </button>
+            </div>
+          )}
+
           {exportError && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300">
-              {exportError}
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 flex items-center justify-between gap-2">
+              <span>{exportError}</span>
+              <button type="button" onClick={handleStartExport} className="cursor-pointer font-semibold shrink-0 hover:underline">
+                Thử lại
+              </button>
             </div>
           )}
 
           {downloadUrl && (
             <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-              <div className="flex items-center gap-2 text-emerald-300 font-semibold">
-                <CheckCircle2 className="w-4 h-4" /> Export Complete!
+              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-300 font-semibold">
+                <CheckCircle2 className="w-4 h-4" /> {isLegacy ? 'Export Complete!' : 'Xuất thành công!'}
               </div>
-              {exportNote && <div className="text-[11px] text-zinc-300">{exportNote}</div>}
+              {exportNote && <div className="text-[11px] opacity-85">{exportNote}</div>}
               <a
                 href={downloadUrl}
                 download={downloadName || `${filename}.${ffmpegAvailable ? format : format === 'wav' ? 'wav' : 'webm'}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-400 text-slate-950 font-semibold hover:bg-emerald-300"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 text-white font-semibold hover:bg-emerald-600"
               >
-                <Download className="w-3.5 h-3.5" /> Download Rendered File
+                <Download className="w-3.5 h-3.5" /> {isLegacy ? 'Download Rendered File' : 'Tải tệp xuống'}
               </a>
             </div>
           )}
         </div>
 
-        <div className="px-4 sm:px-5 py-3.5 border-t border-white/[0.08] bg-[#111113] flex items-center justify-end gap-2 shrink-0">
+        <div
+          className="px-4 sm:px-5 py-3.5 border-t flex items-center justify-end gap-2 shrink-0"
+          style={isLegacy ? { borderColor: 'rgba(255,255,255,0.08)', backgroundColor: '#111113' } : { borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}
+        >
+          {exporting ? (
+            <button
+              type="button"
+              onClick={handleCancelExport}
+              className="cursor-pointer px-4 py-2 rounded-lg text-xs font-semibold bg-rose-500 text-white hover:bg-rose-600"
+            >
+              {isLegacy ? 'Cancel' : 'Hủy xuất'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="cursor-pointer px-3.5 py-2 rounded-lg text-xs hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              {isLegacy ? 'Close' : 'Đóng'}
+            </button>
+          )}
           <button
-            onClick={onClose}
-            className="cursor-pointer px-3.5 py-2 rounded-lg text-xs text-zinc-300 hover:bg-white/10"
-          >
-            Close
-          </button>
-          <button
+            type="button"
             onClick={handleStartExport}
             disabled={exporting}
-            className="cursor-pointer disabled:opacity-50 px-4 py-2 rounded-lg text-xs font-bold text-[#111113] bg-gradient-to-r from-[#00C4CC] to-[#00E5FF] hover:brightness-110 flex items-center gap-1.5"
+            style={
+              isLegacy
+                ? undefined
+                : { backgroundColor: 'var(--cc-export-bg)', color: 'var(--cc-export-fg)' }
+            }
+            className={`cursor-pointer disabled:opacity-50 px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 ${
+              isLegacy ? 'text-[#111113] bg-gradient-to-r from-[#00C4CC] to-[#00E5FF]' : ''
+            }`}
           >
             <Download className="w-3.5 h-3.5" />
-            {exporting ? 'Exporting...' : 'Start Local Export'}
+            {isLegacy ? (exporting ? 'Exporting...' : 'Start Local Export') : exporting ? 'Đang xuất...' : 'Xuất tệp'}
           </button>
         </div>
       </div>

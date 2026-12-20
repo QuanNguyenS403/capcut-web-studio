@@ -1,11 +1,13 @@
-import type {
-  Clip,
-  ColorAdjustment,
-  Keyframe,
-  KeyframeProperty,
-  MaskConfig,
-  Project,
-  Track,
+import {
+  clipContainsTime,
+  type Clip,
+  type ColorAdjustment,
+  type Keyframe,
+  type KeyframeProperty,
+  type MaskConfig,
+  type Project,
+  type TimelineTransition,
+  type Track,
 } from '../types/editor'
 import { getFilterCss } from './catalog'
 
@@ -428,13 +430,21 @@ export interface ClipFrameGeometry {
   transOpacity: number
 }
 
+export interface JunctionTransitionOverride {
+  alphaMul: number
+  dx: number
+  scaleMul: number
+  flash: number
+}
+
 export function computeClipFrameGeometry(
   ctx: CanvasRenderingContext2D | null,
   clip: Clip,
   project: Project,
   time: number,
   cache: MediaElementCache,
-  extraEffectIds: string[] = []
+  extraEffectIds: string[] = [],
+  junctionOverride?: JunctionTransitionOverride
 ): ClipFrameGeometry {
   const { width, height } = project
   const localTime = Math.max(0, time - clip.start)
@@ -450,7 +460,12 @@ export function computeClipFrameGeometry(
   let transDx = 0
   let transScale = 1
   let transFlash = 0
-  if (clip.transitionIn && clip.transitionIn.duration > 0 && localTime < clip.transitionIn.duration) {
+  if (junctionOverride) {
+    transOpacity = junctionOverride.alphaMul
+    transDx = junctionOverride.dx
+    transScale = junctionOverride.scaleMul
+    transFlash = junctionOverride.flash
+  } else if (clip.transitionIn && clip.transitionIn.duration > 0 && localTime < clip.transitionIn.duration) {
     const tp = Math.max(0, Math.min(1, localTime / clip.transitionIn.duration))
     const tid = clip.transitionIn.id.toLowerCase()
     if (tid.includes('flash')) transFlash = 1 - tp
@@ -527,20 +542,15 @@ export function getClipTransformHandles(
 ): { id: TransformHandleId; lx: number; ly: number }[] {
   const { boxLeft, boxTop, boxW, boxH, scale } = geom
   const cx = boxLeft + boxW / 2
-  const cy = boxTop + boxH / 2
   const r = boxLeft + boxW
   const b = boxTop + boxH
   const stemOffset = Math.max(36, canvasWidth * 0.032) / Math.max(0.25, Math.abs(scale))
   return [
     { id: 'nw', lx: boxLeft, ly: boxTop },
-    { id: 'n', lx: cx, ly: boxTop },
     { id: 'ne', lx: r, ly: boxTop },
-    { id: 'e', lx: r, ly: cy },
     { id: 'se', lx: r, ly: b },
-    { id: 's', lx: cx, ly: b },
     { id: 'sw', lx: boxLeft, ly: b },
-    { id: 'w', lx: boxLeft, ly: cy },
-    { id: 'rotate', lx: cx, ly: boxTop - stemOffset },
+    { id: 'rotate', lx: cx, ly: b + stemOffset },
   ]
 }
 
@@ -710,7 +720,8 @@ function renderVisualClip(
   cache: MediaElementCache,
   selectedClipId: string | null | undefined,
   activeEffectOverlays: string[],
-  globalExtraFilter: string
+  globalExtraFilter: string,
+  junctionOverride?: JunctionTransitionOverride
 ) {
   const { width, height } = project
   const localTime = Math.max(0, time - clip.start)
@@ -720,7 +731,7 @@ function renderVisualClip(
   const kSat = evaluateKeyframeProperty(clip.keyframes, 'saturation', localTime, clip.adjustments.saturation)
 
   const allEffects = [...clip.effects.map((e) => e.effectId.toLowerCase()), ...activeEffectOverlays.map((id) => id.toLowerCase())]
-  const geom = computeClipFrameGeometry(ctx, clip, project, time, cache, activeEffectOverlays)
+  const geom = computeClipFrameGeometry(ctx, clip, project, time, cache, activeEffectOverlays, junctionOverride)
   const { cx, cy, scale, rotRad, alpha, transFlash } = geom
 
   ctx.save()
@@ -911,41 +922,44 @@ function renderVisualClip(
     ctx.fillRect(-width / 2, -height / 2, width, height)
   }
 
-  // Selection Bounding Box + 8 Resize Handles + Top Rotation Stem Handle
+  // Selection Bounding Box + 4 Corner Handles + Bottom Rotation Stem Handle
   if (selectedClipId && clip.id === selectedClipId) {
     ctx.filter = 'none'
     const invScale = 1 / Math.max(0.2, Math.abs(scale))
     const lw = Math.max(2, width / 520) * invScale
-    ctx.strokeStyle = '#00E5FF'
+    ctx.strokeStyle = '#00C4CC'
     ctx.lineWidth = lw
     ctx.strokeRect(geom.boxLeft, geom.boxTop, geom.boxW, geom.boxH)
 
     const handles = getClipTransformHandles(geom, width)
     const rotHandle = handles.find((h) => h.id === 'rotate')!
-    const topMidX = geom.boxLeft + geom.boxW / 2
+    const bottomMidX = geom.boxLeft + geom.boxW / 2
+    const bottomY = geom.boxTop + geom.boxH
 
-    // Rotation stem line
+    // Rotation stem line (below image)
     ctx.beginPath()
-    ctx.moveTo(topMidX, geom.boxTop)
+    ctx.moveTo(bottomMidX, bottomY)
     ctx.lineTo(rotHandle.lx, rotHandle.ly)
     ctx.stroke()
 
-    const hSize = Math.max(10, width / 110) * invScale
+    const hSize = Math.max(12, width / 96) * invScale
     for (const h of handles) {
       if (h.id === 'rotate') {
         ctx.beginPath()
-        ctx.arc(h.lx, h.ly, hSize * 0.65, 0, Math.PI * 2)
-        ctx.fillStyle = '#00E5FF'
+        ctx.arc(h.lx, h.ly, hSize * 0.68, 0, Math.PI * 2)
+        ctx.fillStyle = '#ffffff'
         ctx.fill()
-        ctx.strokeStyle = '#111113'
-        ctx.lineWidth = lw * 0.8
+        ctx.strokeStyle = '#00C4CC'
+        ctx.lineWidth = lw
         ctx.stroke()
       } else {
+        ctx.beginPath()
+        ctx.arc(h.lx, h.ly, hSize * 0.48, 0, Math.PI * 2)
         ctx.fillStyle = '#ffffff'
-        ctx.strokeStyle = '#00E5FF'
+        ctx.fill()
+        ctx.strokeStyle = '#00C4CC'
         ctx.lineWidth = lw
-        ctx.fillRect(h.lx - hSize / 2, h.ly - hSize / 2, hSize, hSize)
-        ctx.strokeRect(h.lx - hSize / 2, h.ly - hSize / 2, hSize, hSize)
+        ctx.stroke()
       }
     }
   }
@@ -1064,10 +1078,46 @@ export function renderProjectFrame(
       continue
     }
 
+    const junctionList: TimelineTransition[] = (project.transitions || []).filter((t) => t.trackId === track.id)
+    const combinedGlobal = [globalExtraFilter.trim(), headlessAdjustmentFallbackFilter].filter(Boolean).join(' ')
+
+    const renderedClipIds = new Set<string>()
+    for (const trans of junctionList) {
+      const leftClip = track.clips.find((c) => c.id === trans.leftClipId)
+      const rightClip = track.clips.find((c) => c.id === trans.rightClipId)
+      if (!leftClip || !rightClip || trans.duration <= 0) continue
+      const boundary = rightClip.start
+      const half = trans.duration / 2
+      if (time >= boundary - half && time < boundary + half) {
+        const p = Math.max(0, Math.min(1, (time - (boundary - half)) / trans.duration))
+        const tid = trans.transitionId.toLowerCase()
+        let leftOverride: JunctionTransitionOverride = { alphaMul: 1 - p, dx: 0, scaleMul: 1, flash: 0 }
+        let rightOverride: JunctionTransitionOverride = { alphaMul: p, dx: 0, scaleMul: 1, flash: 0 }
+        if (tid.includes('flash')) {
+          const flash = 1 - Math.abs(p - 0.5) * 2
+          leftOverride = { alphaMul: p < 0.5 ? 1 : 0, dx: 0, scaleMul: 1, flash }
+          rightOverride = { alphaMul: p >= 0.5 ? 1 : 0, dx: 0, scaleMul: 1, flash }
+        } else if (tid.includes('whip-left')) {
+          leftOverride = { alphaMul: 1, dx: -p * width, scaleMul: 1, flash: 0 }
+          rightOverride = { alphaMul: 1, dx: (1 - p) * width, scaleMul: 1, flash: 0 }
+        } else if (tid.includes('whip-right')) {
+          leftOverride = { alphaMul: 1, dx: p * width, scaleMul: 1, flash: 0 }
+          rightOverride = { alphaMul: 1, dx: -(1 - p) * width, scaleMul: 1, flash: 0 }
+        } else if (tid.includes('zoom')) {
+          leftOverride = { alphaMul: 1 - p, dx: 0, scaleMul: 1 + p * 0.45, flash: 0 }
+          rightOverride = { alphaMul: p, dx: 0, scaleMul: 1.45 - p * 0.45, flash: 0 }
+        }
+        renderVisualClip(ctx, leftClip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal, leftOverride)
+        renderVisualClip(ctx, rightClip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal, rightOverride)
+        renderedClipIds.add(leftClip.id)
+        renderedClipIds.add(rightClip.id)
+      }
+    }
+
     for (const clip of track.clips) {
-      if (time < clip.start || time > clip.start + clip.duration) continue
+      if (renderedClipIds.has(clip.id)) continue
+      if (!clipContainsTime(clip.start, clip.duration, time)) continue
       if (clip.kind === 'adjustment') continue
-      const combinedGlobal = [globalExtraFilter.trim(), headlessAdjustmentFallbackFilter].filter(Boolean).join(' ')
       renderVisualClip(ctx, clip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal)
     }
   }

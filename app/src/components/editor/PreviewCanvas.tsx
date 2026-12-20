@@ -1,15 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Camera,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  FlipHorizontal2,
   Image as ImageIcon,
+  Layers,
   Maximize2,
+  MoreHorizontal,
   Pause,
   Play,
   ShieldCheck,
   SkipBack,
   SkipForward,
+  Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
 } from 'lucide-react'
@@ -24,10 +32,20 @@ import {
   type MediaElementCache,
   type TransformHandleId,
 } from '../../engine/compositor'
-import { ASPECT_RATIOS, type AspectRatio, type Clip, type Project } from '../../types/editor'
+import {
+  ASPECT_RATIOS,
+  EXTENDED_ASPECT_RATIOS,
+  PRIMARY_ASPECT_RATIOS,
+  type AspectRatio,
+  type Clip,
+  type Project,
+  type UiPreferences,
+} from '../../types/editor'
+import type { CanvasZoomMode } from './TopBar'
 
 interface PreviewCanvasProps {
   project: Project
+  uiPrefs?: UiPreferences
   currentTime: number
   duration: number
   isPlaying: boolean
@@ -36,6 +54,9 @@ interface PreviewCanvasProps {
   selectedClip: Clip | null
   mediaCache: MediaElementCache
   canvasRef: React.RefObject<HTMLCanvasElement | null>
+  canvasTool?: 'select' | 'hand'
+  canvasZoom?: CanvasZoomMode
+  onChangeCanvasZoom?: (zoom: CanvasZoomMode) => void
   onTogglePlay: () => void
   onSeek: (time: number) => void
   onToggleMute: () => void
@@ -45,6 +66,10 @@ interface PreviewCanvasProps {
   onBeginUndoStep: () => void
   onUpdateClip: (clipId: string, patch: Partial<Clip>) => void
   onSelectClip: (clipId: string | null) => void
+  onOpenAiGroup?: () => void
+  onOpenMaskGroup?: () => void
+  onDuplicateSelected?: () => void
+  onDeleteSelected?: () => void
 }
 
 export function formatTimecode(sec: number, fps = 30): string {
@@ -56,8 +81,17 @@ export function formatTimecode(sec: number, fps = 30): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}:${String(frames).padStart(2, '0')}`
 }
 
+export function formatShortTime(sec: number): string {
+  const safe = Math.max(0, sec)
+  const hrs = Math.floor(safe / 3600)
+  const mins = Math.floor((safe % 3600) / 60)
+  const secs = Math.floor(safe % 60)
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
 export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   project,
+  uiPrefs,
   currentTime,
   duration,
   isPlaying,
@@ -66,6 +100,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   selectedClip,
   mediaCache,
   canvasRef,
+  canvasTool = 'select',
+  canvasZoom: controlledZoom,
+  onChangeCanvasZoom,
   onTogglePlay,
   onSeek,
   onToggleMute,
@@ -75,11 +112,32 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onBeginUndoStep,
   onUpdateClip,
   onSelectClip,
+  onOpenAiGroup,
+  onOpenMaskGroup,
+  onDuplicateSelected,
+  onDeleteSelected,
 }) => {
-  const [zoom, setZoom] = useState<'fit' | '50%' | '100%' | '150%'>('fit')
+  const isLegacy = uiPrefs?.uiMode === 'legacy'
+  const [internalZoom, setInternalZoom] = useState<CanvasZoomMode>('fit')
+  const zoom = controlledZoom ?? internalZoom
+  const setZoom = (next: CanvasZoomMode) => {
+    setInternalZoom(next)
+    onChangeCanvasZoom?.(next)
+  }
+
+  const [ratioMenuOpen, setRatioMenuOpen] = useState(false)
+  const [showExtendedRatios, setShowExtendedRatios] = useState(false)
+  const [floatingMoreOpen, setFloatingMoreOpen] = useState(false)
+  const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 800, h: 560 })
   const [snapGuides, setSnapGuides] = useState<{ xCenter?: boolean; yCenter?: boolean }>({})
+
+  const ratioRef = useRef<HTMLDivElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
+
   const dragRef = useRef<{
-    mode: 'move' | TransformHandleId
+    mode: 'move' | 'pan' | TransformHandleId
     clipId: string
     startX: number
     startY: number
@@ -87,12 +145,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     origY: number
     origScale: number
     origRotation: number
+    origPanX: number
+    origPanY: number
     centerX: number
     centerY: number
     startDist: number
     recordedUndo?: boolean
   } | null>(null)
-  const containerRef = useRef<HTMLDivElement>(null)
+
   const latestRef = useRef({ project, currentTime, selectedClipId: selectedClip?.id, snapGuides })
   latestRef.current = { project, currentTime, selectedClipId: selectedClip?.id, snapGuides }
 
@@ -104,6 +164,44 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     const cur = latestRef.current
     renderProjectFrame(ctx, cur.project, cur.currentTime, mediaCache, cur.selectedClipId, cur.snapGuides)
   }
+
+  // Track stage size for crisp proportional fit sizing
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      const nw = Math.round(r.width)
+      const nh = Math.round(r.height)
+      if (nw > 0 && nh > 0) {
+        setStageSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }))
+      }
+    }
+    measure()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [])
+
+  // Close popovers on outside click
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      if (ratioRef.current && !ratioRef.current.contains(e.target as Node)) {
+        setRatioMenuOpen(false)
+      }
+    }
+    if (ratioMenuOpen) window.addEventListener('pointerdown', onDown)
+    return () => window.removeEventListener('pointerdown', onDown)
+  }, [ratioMenuOpen])
+
+  // Reset pan when switching back to fit
+  useEffect(() => {
+    if (zoom === 'fit') setPanOffset({ x: 0, y: 0 })
+  }, [zoom])
 
   // Ensure media elements exist in cache for all clips
   useEffect(() => {
@@ -141,7 +239,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     for (const tr of project.tracks) {
       for (const clip of tr.clips) {
         if (!clip.src) continue
-        const active = !tr.hidden && currentTime >= clip.start && currentTime <= clip.start + clip.duration
+        const active = !tr.hidden && currentTime >= clip.start && currentTime < clip.start + clip.duration
         const localTime = Math.max(0, currentTime - clip.start)
         const targetSrcTime = computeSourceTime(clip, localTime)
 
@@ -165,7 +263,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         } else if (clip.kind === 'audio') {
           const a = mediaCache.audios.get(clip.src)
           if (a) {
-            const activeAudio = !tr.muted && !clip.muted && currentTime >= clip.start && currentTime <= clip.start + clip.duration
+            const activeAudio = !tr.muted && !clip.muted && currentTime >= clip.start && currentTime < clip.start + clip.duration
             let fadeMul = 1
             if (clip.fadeIn > 0 && localTime < clip.fadeIn) fadeMul *= localTime / clip.fadeIn
             const rem = clip.duration - localTime
@@ -204,12 +302,31 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (canvasTool === 'hand') {
+      dragRef.current = {
+        mode: 'pan',
+        clipId: '',
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: 0,
+        origY: 0,
+        origScale: 100,
+        origRotation: 0,
+        origPanX: panOffset.x,
+        origPanY: panOffset.y,
+        centerX: 0,
+        centerY: 0,
+        startDist: 100,
+      }
+      e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
+
     const canvas = canvasRef.current
     if (!canvas) return
     const { px, py } = toProjectCoords(e.clientX, e.clientY)
     const ctx = canvas.getContext('2d')
 
-    // 1. Check transform handles on currently selected clip first
     if (selectedClip) {
       const handle = hitTestTransformHandle(ctx, selectedClip, project, currentTime, mediaCache, px, py)
       if (handle) {
@@ -223,6 +340,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           origY: selectedClip.y,
           origScale: selectedClip.scale,
           origRotation: selectedClip.rotation,
+          origPanX: panOffset.x,
+          origPanY: panOffset.y,
           centerX: geom.cx,
           centerY: geom.cy,
           startDist: Math.max(12, Math.hypot(px - geom.cx, py - geom.cy)),
@@ -232,7 +351,6 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       }
     }
 
-    // 2. Otherwise hit-test visual clips
     const hit = hitTestCanvasClip(ctx, project, currentTime, mediaCache, px, py)
     if (!hit) {
       if (selectedClip) onSelectClip(null)
@@ -251,6 +369,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       origY: hit.y,
       origScale: hit.scale,
       origRotation: hit.rotation,
+      origPanX: panOffset.x,
+      origPanY: panOffset.y,
       centerX: geom.cx,
       centerY: geom.cy,
       startDist: 100,
@@ -260,7 +380,17 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const st = dragRef.current
-    if (!st || !canvasRef.current) return
+    if (!st) return
+
+    if (st.mode === 'pan') {
+      setPanOffset({
+        x: Math.round(st.origPanX + (e.clientX - st.startX)),
+        y: Math.round(st.origPanY + (e.clientY - st.startY)),
+      })
+      return
+    }
+
+    if (!canvasRef.current) return
     if (!st.recordedUndo && (Math.abs(e.clientX - st.startX) >= 2 || Math.abs(e.clientY - st.startY) >= 2)) {
       st.recordedUndo = true
       onBeginUndoStep()
@@ -281,7 +411,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       onUpdateClip(st.clipId, { x: nx, y: ny })
     } else if (st.mode === 'rotate') {
       const angleRad = Math.atan2(py - st.centerY, px - st.centerX)
-      let deg = Math.round((angleRad * 180) / Math.PI + 90)
+      let deg = Math.round((angleRad * 180) / Math.PI - 90)
       if (deg > 180) deg -= 360
       if (deg < -180) deg += 360
       if (Math.abs(deg) < 3) deg = 0
@@ -327,90 +457,226 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     containerRef.current?.requestFullscreen?.().catch(() => {})
   }
 
+  // Compute proportional frame display size inside stage (24px margin top/bottom in fit mode)
+  const availW = Math.max(180, stageSize.w - 48)
+  const availH = Math.max(180, stageSize.h - 48)
+  const aspect = project.width / Math.max(1, project.height)
+  let fitW = availH * aspect
+  let fitH = availH
+  if (fitW > availW) {
+    fitW = availW
+    fitH = availW / aspect
+  }
+  const zoomMul = zoom === '50%' ? 0.5 : zoom === '100%' ? 1 : zoom === '150%' ? 1.5 : zoom === '200%' ? 2 : 1
+  const displayW = zoom === 'fit' ? Math.round(fitW) : Math.round(fitW * zoomMul)
+  const displayH = zoom === 'fit' ? Math.round(fitH) : Math.round(fitH * zoomMul)
+
+  // Compute floating toolbar position above selected visual clip
+  const showFloatingBar =
+    !isLegacy &&
+    selectedClip &&
+    selectedClip.kind !== 'audio' &&
+    selectedClip.kind !== 'effect' &&
+    selectedClip.kind !== 'adjustment' &&
+    currentTime >= selectedClip.start &&
+    currentTime < selectedClip.start + selectedClip.duration
+
+  let floatBarTopPct = 10
+  let floatBarLeftPct = 50
+  if (showFloatingBar && selectedClip) {
+    const ctx = canvasRef.current?.getContext('2d') ?? null
+    const geom = computeClipFrameGeometry(ctx, selectedClip, project, currentTime, mediaCache)
+    const topPx = geom.cy + (geom.boxTop * geom.scale)
+    const bottomPx = geom.cy + ((geom.boxTop + geom.boxH) * geom.scale)
+    const topPct = (topPx / Math.max(1, project.height)) * 100
+    const bottomPct = (bottomPx / Math.max(1, project.height)) * 100
+    floatBarLeftPct = Math.max(18, Math.min(82, (geom.cx / Math.max(1, project.width)) * 100))
+    floatBarTopPct = topPct > 16 ? Math.max(4, topPct - 8) : Math.min(92, bottomPct + 6)
+  }
+
   const frameStep = 1 / Math.max(1, project.fps)
 
+  if (isLegacy) {
+    return (
+      <section ref={containerRef} className="flex-1 min-w-0 lg:min-w-[320px] bg-[#111113] flex flex-col overflow-hidden select-none">
+        <div className="h-9 px-2 sm:px-3 border-b border-white/[0.08] bg-[#18181c] flex items-center justify-between gap-2 text-xs text-zinc-400 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span className="hidden sm:inline font-semibold text-zinc-200 shrink-0">Player</span>
+            <select
+              aria-label="Canvas Aspect Ratio"
+              value={project.aspectRatio}
+              onChange={(e) => onAspectRatioChange(e.target.value as AspectRatio)}
+              className="cursor-pointer bg-[#222227] text-zinc-200 text-[11px] px-1.5 sm:px-2 py-0.5 rounded border border-white/[0.08] outline-none"
+            >
+              {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((ratio) => (
+                <option key={ratio} value={ratio}>
+                  {ASPECT_RATIOS[ratio].label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button onClick={onToggleSafeZones} className={`cursor-pointer px-2 py-1 rounded text-[11px] flex items-center gap-1 border ${showSafeZones ? 'bg-[#00C4CC]/20 border-[#00C4CC]/40 text-[#00E5FF]' : 'bg-[#222227] border-white/[0.08] text-zinc-400'}`}>
+              <ShieldCheck className="w-3 h-3" /> Safe Zone
+            </button>
+            <select aria-label="Preview Zoom" value={zoom} onChange={(e) => setZoom(e.target.value as CanvasZoomMode)} className="cursor-pointer bg-[#222227] text-zinc-300 text-[11px] px-2 py-1 rounded border border-white/[0.08] outline-none">
+              <option value="fit">Fit</option>
+              <option value="50%">50%</option>
+              <option value="100%">100%</option>
+              <option value="150%">150%</option>
+            </select>
+            <button onClick={handleCaptureCover} aria-label="Capture Cover" className="cursor-pointer px-2 py-1 rounded bg-[#222227] border border-white/[0.08] text-[11px] text-zinc-300 flex items-center gap-1">
+              <ImageIcon className="w-3 h-3" /> Cover
+            </button>
+            <button onClick={handleSnapshot} aria-label="Snapshot Frame" className="cursor-pointer p-1 rounded hover:bg-white/10 text-zinc-400">
+              <Camera className="w-3.5 h-3.5" />
+            </button>
+            <button onClick={handleFullscreen} aria-label="Fullscreen Preview" className="cursor-pointer p-1 rounded hover:bg-white/10 text-zinc-400">
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+        <div
+          ref={stageRef}
+          className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-4 overflow-auto relative bg-[radial-gradient(circle_at_center,_#18181c_0%,_#111113_80%)]"
+          onClick={(e) => { if (e.target === e.currentTarget) onSelectClip(null) }}
+        >
+          <div className="relative shadow-2xl shadow-black/90 ring-1 ring-white/10 rounded-sm overflow-hidden flex items-center justify-center max-h-full max-w-full">
+            <canvas
+              ref={canvasRef}
+              width={project.width}
+              height={project.height}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              style={{ width: zoom === 'fit' ? 'auto' : `${displayW}px`, maxWidth: zoom === 'fit' ? '100%' : undefined, height: 'auto', aspectRatio: `${project.width} / ${project.height}` }}
+              className={`block cursor-move bg-black touch-none ${zoom === 'fit' ? 'max-h-[calc(max(34dvh,205px)-92px)] lg:max-h-[calc(100vh-385px)]' : ''}`}
+            />
+          </div>
+        </div>
+        <div className="h-10 sm:h-11 px-2 sm:px-4 border-t border-white/[0.08] bg-[#18181c] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex-1 min-w-0 font-mono tabular-nums text-xs text-[#00E5FF]">
+            {formatTimecode(currentTime, project.fps)} <span className="hidden sm:inline text-zinc-500">/ {formatTimecode(duration, project.fps)}</span>
+          </div>
+          <div className="shrink-0 flex items-center gap-1">
+            <button onClick={() => onSeek(0)} aria-label="Jump to Start" className="cursor-pointer p-1.5 rounded-md hover:bg-white/10 text-zinc-300"><SkipBack className="w-4 h-4" /></button>
+            <button onClick={() => onSeek(Math.max(0, currentTime - frameStep))} aria-label="Previous Frame" className="cursor-pointer p-1.5 rounded-md hover:bg-white/10 text-zinc-300"><ChevronLeft className="w-4 h-4" /></button>
+            <button type="button" onClick={onTogglePlay} aria-label={isPlaying ? 'Pause' : 'Play'} className="cursor-pointer w-8 h-8 rounded-full bg-gradient-to-r from-[#00C4CC] to-[#00E5FF] text-[#111113] flex items-center justify-center shadow">
+              {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+            </button>
+            <button onClick={() => onSeek(Math.min(duration, currentTime + frameStep))} aria-label="Next Frame" className="cursor-pointer p-1.5 rounded-md hover:bg-white/10 text-zinc-300"><ChevronRight className="w-4 h-4" /></button>
+            <button onClick={() => onSeek(duration)} aria-label="Jump to End" className="cursor-pointer p-1.5 rounded-md hover:bg-white/10 text-zinc-300"><SkipForward className="w-4 h-4" /></button>
+          </div>
+          <div className="flex-1 flex justify-end">
+            <button onClick={onToggleMute} aria-label={muted ? 'Unmute Player' : 'Mute Player'} className="cursor-pointer p-1.5 rounded hover:bg-white/10 text-zinc-300">
+              {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
   return (
-    <section ref={containerRef} className="flex-1 min-w-0 lg:min-w-[320px] bg-[#111113] flex flex-col overflow-hidden select-none">
-      {/* Player Header Toolbar */}
-      <div className="h-9 px-2 sm:px-3 border-b border-white/[0.08] bg-[#18181c] flex items-center justify-between gap-2 text-xs text-zinc-400 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <span className="hidden sm:inline font-semibold text-zinc-200 shrink-0">Player</span>
-          <select
-            aria-label="Canvas Aspect Ratio"
-            value={project.aspectRatio}
-            onChange={(e) => onAspectRatioChange(e.target.value as AspectRatio)}
-            className="cursor-pointer bg-[#222227] text-zinc-200 text-[11px] px-1.5 sm:px-2 py-0.5 rounded border border-white/[0.08] hover:border-white/20 outline-none max-w-[130px] sm:max-w-[160px]"
+    <section
+      ref={containerRef}
+      style={{ backgroundColor: 'var(--cc-stage-bg)' }}
+      className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden select-none relative"
+    >
+      {/* Floating Top-Left Aspect Ratio Pill (Section 2.1 & 4.1) */}
+      <div ref={ratioRef} className="absolute top-2 left-2 z-20">
+        <button
+          type="button"
+          onClick={() => setRatioMenuOpen((o) => !o)}
+          aria-label="Tỉ lệ khung hình"
+          style={{
+            backgroundColor: 'var(--cc-surface)',
+            borderColor: 'var(--cc-border)',
+            color: 'var(--cc-text-primary)',
+          }}
+          className="cursor-pointer min-w-[56px] h-7 px-2.5 rounded-lg border shadow-sm text-[11px] font-semibold flex items-center justify-center gap-1 hover:opacity-95 transition-opacity"
+        >
+          <span>{project.aspectRatio === 'original' ? 'Gốc' : project.aspectRatio}</span>
+          <ChevronDown className="w-3 h-3 opacity-60" />
+        </button>
+
+        {ratioMenuOpen && (
+          <div
+            style={{
+              backgroundColor: 'var(--cc-surface-elevated)',
+              borderColor: 'var(--cc-border)',
+              color: 'var(--cc-text-primary)',
+            }}
+            className="absolute left-0 top-full mt-1 w-44 rounded-xl border shadow-xl p-1.5 text-xs z-40"
           >
-            {(Object.keys(ASPECT_RATIOS) as AspectRatio[]).map((ratio) => (
-              <option key={ratio} value={ratio}>
-                {ASPECT_RATIOS[ratio].label}
-              </option>
+            <div className="px-2 py-1 text-[10px] font-semibold opacity-60">Tỉ lệ khung hình</div>
+            {PRIMARY_ASPECT_RATIOS.map((ratio, idx) => (
+              <React.Fragment key={ratio}>
+                {(idx === 1 || idx === 4) && (
+                  <div className="my-1 border-t" style={{ borderColor: 'var(--cc-border)' }} />
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAspectRatioChange(ratio)
+                    setRatioMenuOpen(false)
+                  }}
+                  className="cursor-pointer w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center justify-between"
+                >
+                  <span>{ASPECT_RATIOS[ratio].viLabel}</span>
+                  {project.aspectRatio === ratio && <Check className="w-3.5 h-3.5 text-[#00C4CC]" />}
+                </button>
+              </React.Fragment>
             ))}
-          </select>
-        </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          <button
-            onClick={onToggleSafeZones}
-            className={`cursor-pointer px-1.5 sm:px-2 py-1 rounded text-[11px] flex items-center gap-1 border transition-colors whitespace-nowrap ${
-              showSafeZones
-                ? 'bg-[#00C4CC]/20 border-[#00C4CC]/40 text-[#00E5FF]'
-                : 'bg-[#222227] border-white/[0.08] text-zinc-400 hover:text-white'
-            }`}
-            title="Toggle TikTok/Reels/YouTube Safe Zones"
-          >
-            <ShieldCheck className="w-3 h-3" /> Safe Zone
-          </button>
+            <div className="my-1 border-t" style={{ borderColor: 'var(--cc-border)' }} />
+            <button
+              type="button"
+              onClick={() => setShowExtendedRatios((s) => !s)}
+              className="cursor-pointer w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center justify-between text-[11px] opacity-80"
+            >
+              <span>Mở rộng</span>
+              <ChevronDown className={`w-3 h-3 transition-transform ${showExtendedRatios ? 'rotate-180' : ''}`} />
+            </button>
 
-          <select
-            aria-label="Preview Zoom"
-            value={zoom}
-            onChange={(e) => setZoom(e.target.value as 'fit' | '50%' | '100%' | '150%')}
-            className="cursor-pointer bg-[#222227] text-zinc-300 text-[11px] px-1.5 sm:px-2 py-1 rounded border border-white/[0.08] outline-none"
-          >
-            <option value="fit">Fit</option>
-            <option value="50%">50%</option>
-            <option value="100%">100%</option>
-            <option value="150%">150%</option>
-          </select>
-
-          <button
-            onClick={handleCaptureCover}
-            title="Capture Cover Thumbnail"
-            aria-label="Capture Cover"
-            className="cursor-pointer px-1.5 sm:px-2 py-1 rounded bg-[#222227] hover:bg-zinc-700/70 border border-white/[0.08] text-[11px] text-zinc-300 hover:text-[#00E5FF] flex items-center gap-1"
-          >
-            <ImageIcon className="w-3 h-3" />
-            <span className="hidden xl:inline">Cover</span>
-          </button>
-
-          <button
-            onClick={handleSnapshot}
-            title="Download Frame PNG"
-            aria-label="Snapshot Frame"
-            className="cursor-pointer p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
-          >
-            <Camera className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={handleFullscreen}
-            title="Fullscreen Preview"
-            aria-label="Fullscreen Preview"
-            className="cursor-pointer p-1 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
+            {showExtendedRatios &&
+              EXTENDED_ASPECT_RATIOS.map((ratio) => (
+                <button
+                  key={ratio}
+                  type="button"
+                  onClick={() => {
+                    onAspectRatioChange(ratio)
+                    setRatioMenuOpen(false)
+                  }}
+                  className="cursor-pointer w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center justify-between"
+                >
+                  <span>{ASPECT_RATIOS[ratio].viLabel}</span>
+                  {project.aspectRatio === ratio && <Check className="w-3.5 h-3.5 text-[#00C4CC]" />}
+                </button>
+              ))}
+          </div>
+        )}
       </div>
 
-      {/* Stage Area */}
+      {/* Stage Area (Click empty background to deselect without modifying project data) */}
       <div
-        className="flex-1 min-h-0 flex items-center justify-center p-2 sm:p-4 overflow-auto relative bg-[radial-gradient(circle_at_center,_#18181c_0%,_#111113_80%)]"
+        ref={stageRef}
+        data-testid="preview-stage"
+        className={`flex-1 min-h-0 flex items-center justify-center p-6 overflow-hidden relative ${
+          canvasTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : ''
+        }`}
         onClick={(e) => {
-          if (e.target === e.currentTarget) onSelectClip(null)
+          if (e.target === e.currentTarget && canvasTool === 'select') {
+            onSelectClip(null)
+          }
         }}
       >
-        <div className="relative shadow-2xl shadow-black/90 ring-1 ring-white/10 rounded-sm overflow-hidden flex items-center justify-center max-h-full max-w-full">
+        <div
+          style={{
+            transform: `translate(${panOffset.x}px, ${panOffset.y}px)`,
+          }}
+          className="relative shadow-xl ring-1 ring-black/10 dark:ring-white/10 rounded-[2px] flex items-center justify-center transition-transform duration-75"
+        >
           <canvas
             ref={canvasRef}
             width={project.width}
@@ -419,98 +685,188 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             style={{
+              width: `${displayW}px`,
+              height: `${displayH}px`,
               maxWidth: zoom === 'fit' ? '100%' : undefined,
-              width:
-                zoom === '50%'
-                  ? `${project.width * 0.35}px`
-                  : zoom === '100%'
-                    ? `${project.width * 0.65}px`
-                    : zoom === '150%'
-                      ? `${project.width * 0.95}px`
-                      : 'auto',
-              height: 'auto',
-              aspectRatio: `${project.width} / ${project.height}`,
+              maxHeight: zoom === 'fit' ? '100%' : undefined,
             }}
-            className={`block cursor-move bg-black touch-none ${
-              zoom === 'fit' ? 'max-h-[calc(max(34dvh,205px)-92px)] lg:max-h-[calc(100vh-385px)]' : ''
+            className={`block bg-black touch-none ${
+              canvasTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'
             }`}
           />
 
+          {/* Floating Context Action Bar above selected object (Section 2.2) */}
+          {showFloatingBar && selectedClip && (
+            <div
+              style={{
+                top: `${floatBarTopPct}%`,
+                left: `${floatBarLeftPct}%`,
+                transform: 'translate(-50%, -50%)',
+                backgroundColor: 'var(--cc-surface-elevated)',
+                borderColor: 'var(--cc-border)',
+                color: 'var(--cc-text-primary)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute z-20 px-1.5 py-1 rounded-xl border shadow-lg flex items-center gap-0.5 text-[11px] whitespace-nowrap"
+            >
+              {onOpenAiGroup && (
+                <button
+                  type="button"
+                  onClick={onOpenAiGroup}
+                  className="cursor-pointer px-2 py-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 font-medium flex items-center gap-1 text-[#00A8B0]"
+                  title="Chỉnh sửa bằng AI"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Chỉnh sửa AI</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onBeginUndoStep()
+                  onUpdateClip(selectedClip.id, { flipH: !selectedClip.flipH })
+                }}
+                title="Lật ngang"
+                aria-label="Lật ngang"
+                className="cursor-pointer p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+              </button>
+              {onOpenMaskGroup && (
+                <button
+                  type="button"
+                  onClick={onOpenMaskGroup}
+                  title="Mặt nạ"
+                  aria-label="Mặt nạ"
+                  className="cursor-pointer p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onDuplicateSelected && (
+                <button
+                  type="button"
+                  onClick={onDuplicateSelected}
+                  title="Nhân đôi"
+                  aria-label="Nhân đôi"
+                  className="cursor-pointer p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onDeleteSelected && (
+                <button
+                  type="button"
+                  onClick={onDeleteSelected}
+                  title="Xóa"
+                  aria-label="Xóa đối tượng"
+                  className="cursor-pointer p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-500"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setFloatingMoreOpen((o) => !o)}
+                  title="Thêm lệnh"
+                  aria-label="Thêm lệnh"
+                  className="cursor-pointer p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                </button>
+                {floatingMoreOpen && (
+                  <div
+                    style={{
+                      backgroundColor: 'var(--cc-surface-elevated)',
+                      borderColor: 'var(--cc-border)',
+                    }}
+                    className="absolute right-0 top-full mt-1 w-40 rounded-lg border shadow-xl p-1 text-[11px] z-30"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFloatingMoreOpen(false)
+                        onBeginUndoStep()
+                        onUpdateClip(selectedClip.id, { x: 0, y: 0, scale: 100, rotation: 0 })
+                      }}
+                      className="cursor-pointer w-full px-2 py-1.5 rounded hover:bg-black/5 dark:hover:bg-white/10 text-left"
+                    >
+                      Đặt lại vị trí & tỉ lệ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFloatingMoreOpen(false)
+                        handleCaptureCover()
+                      }}
+                      className="cursor-pointer w-full px-2 py-1.5 rounded hover:bg-black/5 dark:hover:bg-white/10 text-left"
+                    >
+                      Đặt làm ảnh bìa
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {showSafeZones && (
-            <div className="pointer-events-none absolute inset-0 border-[18px] border-[#00E5FF]/15">
-              <div className="absolute top-3 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-[#00C4CC]/20 text-[10px] text-[#00E5FF]">
-                Safe Margin (Top HUD)
+            <div className="pointer-events-none absolute inset-0 border-[16px] border-[#00C4CC]/20">
+              <div className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-[#00C4CC]/25 text-[10px] font-medium text-white">
+                Vùng an toàn trên
               </div>
-              <div className="absolute right-2 bottom-16 w-10 h-32 rounded border border-dashed border-pink-400/50 bg-pink-500/10 flex items-center justify-center">
-                <span className="text-[9px] text-pink-200 -rotate-90 whitespace-nowrap">Reels Icons</span>
+              <div className="absolute right-2 bottom-12 w-9 h-28 rounded border border-dashed border-pink-400/60 bg-pink-500/15 flex items-center justify-center">
+                <span className="text-[9px] text-white -rotate-90 whitespace-nowrap">Biểu tượng</span>
               </div>
-              <div className="absolute bottom-2 left-3 right-14 h-10 rounded border border-dashed border-amber-400/50 bg-amber-500/10 flex items-center px-2">
-                <span className="text-[10px] text-amber-200">Captions / Description Safe Area</span>
+              <div className="absolute bottom-2 left-3 right-12 h-9 rounded border border-dashed border-amber-400/60 bg-amber-500/15 flex items-center px-2">
+                <span className="text-[10px] text-white">Vùng phụ đề / mô tả</span>
               </div>
             </div>
           )}
         </div>
-      </div>
 
-      {/* Transport Controls */}
-      <div className="h-10 sm:h-11 px-2 sm:px-4 border-t border-white/[0.08] bg-[#18181c] flex items-center justify-between gap-1.5 sm:gap-2 shrink-0">
-        <div className="flex-1 min-w-0 font-mono tabular-nums text-[11px] sm:text-xs text-[#00E5FF] whitespace-nowrap truncate">
-          {formatTimecode(currentTime, project.fps)}{' '}
-          <span className="hidden sm:inline text-zinc-500">/ {formatTimecode(duration, project.fps)}</span>
-        </div>
-
-        <div className="shrink-0 flex items-center gap-0.5 sm:gap-1.5">
+        {/* Bottom-left subtle pan reset / mute & snapshot actions */}
+        <div className="absolute bottom-2 left-2 z-20 flex items-center gap-1">
           <button
-            onClick={() => onSeek(0)}
-            aria-label="Jump to Start"
-            title="Skip to Start"
-            className="cursor-pointer p-1 sm:p-1.5 rounded-md hover:bg-white/10 text-zinc-300"
+            type="button"
+            onClick={onToggleMute}
+            aria-label={muted ? 'Bật tiếng xem trước' : 'Tắt tiếng xem trước'}
+            title={muted ? 'Bật tiếng xem trước' : 'Tắt tiếng xem trước'}
+            style={{ backgroundColor: 'var(--cc-surface)', borderColor: 'var(--cc-border)', color: 'var(--cc-text-primary)' }}
+            className="cursor-pointer p-1.5 rounded-lg border shadow-sm hover:opacity-90"
           >
-            <SkipBack className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </button>
-          <button
-            onClick={() => onSeek(Math.max(0, currentTime - frameStep))}
-            aria-label="Previous Frame"
-            title="Previous Frame (←)"
-            className="cursor-pointer p-1 sm:p-1.5 rounded-md hover:bg-white/10 text-zinc-300"
-          >
-            <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            {muted ? <VolumeX className="w-3.5 h-3.5 text-rose-500" /> : <Volume2 className="w-3.5 h-3.5" />}
           </button>
           <button
             type="button"
-            onClick={() => onTogglePlay()}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-            title="Play / Pause (Space)"
-            className="cursor-pointer w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-gradient-to-r from-[#00C4CC] to-[#00E5FF] hover:brightness-110 text-[#111113] flex items-center justify-center shadow"
+            onClick={handleSnapshot}
+            title="Chụp khung hình PNG"
+            aria-label="Chụp khung hình"
+            style={{ backgroundColor: 'var(--cc-surface)', borderColor: 'var(--cc-border)', color: 'var(--cc-text-primary)' }}
+            className="cursor-pointer p-1.5 rounded-lg border shadow-sm hover:opacity-90"
           >
-            {isPlaying ? <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" /> : <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current ml-0.5" />}
+            <Camera className="w-3.5 h-3.5" />
           </button>
           <button
-            onClick={() => onSeek(Math.min(duration, currentTime + frameStep))}
-            aria-label="Next Frame"
-            title="Next Frame (→)"
-            className="cursor-pointer p-1 sm:p-1.5 rounded-md hover:bg-white/10 text-zinc-300"
+            type="button"
+            onClick={handleFullscreen}
+            title="Toàn màn hình"
+            aria-label="Toàn màn hình"
+            style={{ backgroundColor: 'var(--cc-surface)', borderColor: 'var(--cc-border)', color: 'var(--cc-text-primary)' }}
+            className="cursor-pointer p-1.5 rounded-lg border shadow-sm hover:opacity-90"
           >
-            <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            <Maximize2 className="w-3.5 h-3.5" />
           </button>
-          <button
-            onClick={() => onSeek(duration)}
-            aria-label="Jump to End"
-            title="Skip to End"
-            className="cursor-pointer p-1 sm:p-1.5 rounded-md hover:bg-white/10 text-zinc-300"
-          >
-            <SkipForward className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </button>
-        </div>
-
-        <div className="flex-1 min-w-0 flex items-center justify-end gap-2">
-          <button
-            onClick={onToggleMute}
-            aria-label={muted ? 'Unmute Player' : 'Mute Player'}
-            className="cursor-pointer p-1 sm:p-1.5 rounded hover:bg-white/10 text-zinc-300"
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
-          </button>
+          {(panOffset.x !== 0 || panOffset.y !== 0) && (
+            <button
+              type="button"
+              onClick={() => setPanOffset({ x: 0, y: 0 })}
+              style={{ backgroundColor: 'var(--cc-surface)', borderColor: 'var(--cc-border)', color: 'var(--cc-text-primary)' }}
+              className="cursor-pointer px-2 py-1 rounded-lg border shadow-sm text-[10px] font-medium"
+            >
+              Về tâm
+            </button>
+          )}
         </div>
       </div>
     </section>

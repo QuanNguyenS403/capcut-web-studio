@@ -2,14 +2,54 @@ import {
   ASPECT_RATIOS,
   createDefaultClip,
   DEFAULT_TEXT_STYLE,
+  PROJECT_SCHEMA_VERSION,
+  secToTicks,
+  ticksToSec,
   type AspectRatio,
   type Clip,
   type MediaAsset,
   type Project,
+  type TimelineTransition,
   type Track,
   type TrackType,
 } from '../types/editor'
 import { generateProceduralVideoImage, generateSfxUrl } from './sampleGenerator'
+
+export function createBlankProject(ratio: AspectRatio = '16:9', customName?: string): Project {
+  const dims = ASPECT_RATIOS[ratio] || ASPECT_RATIOS['16:9']
+  return {
+    id: crypto.randomUUID ? crypto.randomUUID() : `proj-${Date.now()}`,
+    schemaVersion: PROJECT_SCHEMA_VERSION,
+    revision: 1,
+    name: customName || 'Dự án mới',
+    aspectRatio: ratio,
+    width: dims.width,
+    height: dims.height,
+    originalWidth: dims.width,
+    originalHeight: dims.height,
+    fps: 30,
+    tracks: [
+      {
+        id: 'track-video-main',
+        name: 'Video chính',
+        type: 'video',
+        muted: false,
+        hidden: false,
+        locked: false,
+        clips: [],
+      },
+    ],
+    media: [],
+    markers: [],
+    transitions: [],
+    transcript: [],
+    canvasBgMode: 'color',
+    canvasBgColor: '#000000',
+    recentBgColors: ['#000000', '#FFFFFF', '#0F172A', '#00C4CC'],
+    brandColors: ['#090C14', '#00C4CC', '#F2F5F7'],
+    updatedAt: new Date().toISOString(),
+  }
+}
 
 export function createStarterProject(ratio: AspectRatio = '16:9', customName?: string): Project {
   const { width, height } = ASPECT_RATIOS[ratio]
@@ -144,19 +184,27 @@ export function createStarterProject(ratio: AspectRatio = '16:9', customName?: s
 
   return {
     id: crypto.randomUUID ? crypto.randomUUID() : `proj-${Date.now()}`,
-    name: customName || 'Untitled CapCut Project',
+    schemaVersion: PROJECT_SCHEMA_VERSION,
+    revision: 1,
+    name: customName || 'Dự án mẫu CapCut',
     aspectRatio: ratio,
     width,
     height,
+    originalWidth: width,
+    originalHeight: height,
     fps: 30,
     tracks,
-    media: demoMedia,
+    media: demoMedia.map((m) => ({ ...m, origin: 'demo' as const, status: 'ready' as const })),
     markers: [
       { id: 'mk-1', time: 1.5, label: 'Beat Drop', color: '#00E5FF' },
       { id: 'mk-2', time: 3.5, label: 'Hook', color: '#f472b6' },
     ],
+    transitions: [],
+    transcript: [],
     canvasBgMode: 'color',
     canvasBgColor: '#05060a',
+    recentBgColors: ['#05060a', '#000000', '#FFFFFF', '#00C4CC'],
+    brandColors: ['#090C14', '#00C4CC', '#F2F5F7'],
     thumbnail: bgUrl,
     updatedAt: new Date().toISOString(),
   }
@@ -167,20 +215,21 @@ export function duplicateProjectRecord(project: Project): Project {
   return {
     ...cloned,
     id: crypto.randomUUID ? crypto.randomUUID() : `proj-${Date.now()}`,
-    name: `${project.name} (Copy)`,
+    revision: 1,
+    name: `${project.name} (Bản sao)`,
     updatedAt: new Date().toISOString(),
   }
 }
 
 export function getProjectDuration(project: Project): number {
-  let maxEnd = 8
+  let maxTicks = 0
   for (const tr of project.tracks) {
     for (const c of tr.clips) {
-      const end = c.start + c.duration
-      if (end > maxEnd) maxEnd = end
+      const endTicks = secToTicks(c.start) + secToTicks(c.duration)
+      if (endTicks > maxTicks) maxTicks = endTicks
     }
   }
-  return Number(maxEnd.toFixed(2))
+  return Number(ticksToSec(maxTicks).toFixed(2))
 }
 
 export function findClip(project: Project, clipId: string | null): { track: Track; clip: Clip } | null {
@@ -233,10 +282,15 @@ export function splitClipAtTime(project: Project, clipId: string, splitTime: num
       .map((k) => ({ ...k, time: Number((k.time - leftDur).toFixed(3)) })),
   }
 
+  const nextTransitions = (project.transitions || []).map((tr) =>
+    tr.leftClipId === clip.id ? { ...tr, leftClipId: rightId } : tr
+  )
+
   return {
     rightClipId: rightId,
     project: {
       ...project,
+      transitions: nextTransitions,
       tracks: project.tracks.map((tr) => {
         if (tr.id !== track.id) return tr
         const nextClips = tr.clips.flatMap((c) => (c.id === clip.id ? [leftClip, rightClip] : [c]))
@@ -287,6 +341,9 @@ export function deleteClipFromProject(project: Project, clipId: string, ripple =
 
   return {
     ...project,
+    transitions: (project.transitions || []).filter(
+      (tr) => tr.leftClipId !== clipId && tr.rightClipId !== clipId
+    ),
     tracks: project.tracks.map((tr) => {
       if (tr.id !== found.track.id) return tr
       let next = tr.clips.filter((c) => c.id !== clipId)
@@ -667,4 +724,413 @@ export function exportProjectCaptions(project: Project, format: 'srt' | 'vtt'): 
     return `WEBVTT\n\n${blocks.join('\n\n')}\n`
   }
   return `${blocks.join('\n\n')}\n`
+}
+
+const KNOWN_PROJECT_KEYS = new Set([
+  'id',
+  'schemaVersion',
+  'revision',
+  'name',
+  'aspectRatio',
+  'width',
+  'height',
+  'originalWidth',
+  'originalHeight',
+  'fps',
+  'tracks',
+  'media',
+  'markers',
+  'transitions',
+  'transcript',
+  'updatedAt',
+  'importedFromCapCut',
+  'thumbnail',
+  'canvasBgMode',
+  'canvasBgColor',
+  'recentBgColors',
+  'brandColors',
+  'unknownFields',
+  '_workspaceId',
+])
+
+export function migrateProjectToV2(raw: unknown): {
+  project: Project
+  migrated: boolean
+  warnings: string[]
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Dữ liệu dự án không hợp lệ')
+  }
+  const obj = raw as Record<string, unknown>
+  if (!Array.isArray(obj.tracks)) {
+    throw new Error('Dự án thiếu danh sách hàng (tracks)')
+  }
+
+  const warnings: string[] = []
+  const prevVersion = typeof obj.schemaVersion === 'number' ? obj.schemaVersion : 1
+  const unknownFields: Record<string, unknown> = {
+    ...((obj.unknownFields as Record<string, unknown>) || {}),
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (!KNOWN_PROJECT_KEYS.has(k)) {
+      unknownFields[k] = v
+    }
+  }
+
+  const ratio = (typeof obj.aspectRatio === 'string' && obj.aspectRatio in ASPECT_RATIOS
+    ? obj.aspectRatio
+    : '16:9') as AspectRatio
+  const dims = ASPECT_RATIOS[ratio]
+  const width = Number(obj.width) > 0 ? Number(obj.width) : dims.width
+  const height = Number(obj.height) > 0 ? Number(obj.height) : dims.height
+  const fps = Number(obj.fps) > 0 ? Number(obj.fps) : 30
+
+  const tracks: Track[] = (obj.tracks as unknown[]).map((rawTrack, tIdx) => {
+    const tr = (rawTrack && typeof rawTrack === 'object' ? rawTrack : {}) as Record<string, unknown>
+    const trackId = typeof tr.id === 'string' && tr.id ? tr.id : `track-${tIdx + 1}`
+    const type = (typeof tr.type === 'string' ? tr.type : 'video') as TrackType
+    const rawClips = Array.isArray(tr.clips) ? tr.clips : []
+    const clips: Clip[] = rawClips.map((rawClip, cIdx) => {
+      const c = (rawClip && typeof rawClip === 'object' ? rawClip : {}) as Record<string, unknown>
+      const id = typeof c.id === 'string' && c.id ? c.id : `clip-${tIdx}-${cIdx}-${Date.now()}`
+      const start = Math.max(0, Number(c.start) || 0)
+      const duration = Math.max(0.1, Number(c.duration) || 1)
+      const base = createDefaultClip({
+        ...(c as Partial<Clip>),
+        id,
+        trackId,
+        name: typeof c.name === 'string' ? c.name : `Clip ${cIdx + 1}`,
+        kind: (typeof c.kind === 'string' ? c.kind : type === 'audio' ? 'audio' : type === 'text' ? 'text' : 'video') as Clip['kind'],
+        start,
+        duration,
+      })
+      if (c.transitionIn) {
+        warnings.push(`Giữ chuyển tiếp đầu clip tương thích cho "${base.name}"`)
+      }
+      return base
+    })
+    return {
+      id: trackId,
+      name: typeof tr.name === 'string' ? tr.name : `Hàng ${tIdx + 1}`,
+      type,
+      muted: Boolean(tr.muted),
+      hidden: Boolean(tr.hidden),
+      locked: Boolean(tr.locked),
+      clips,
+    }
+  })
+
+  const media: MediaAsset[] = Array.isArray(obj.media)
+    ? (obj.media as MediaAsset[]).map((m) => ({
+        ...m,
+        origin: m.origin || 'uploaded',
+        status: m.status || 'ready',
+      }))
+    : []
+
+  const transitions: TimelineTransition[] = Array.isArray(obj.transitions)
+    ? (obj.transitions as TimelineTransition[]).filter(
+        (t) => t && typeof t.leftClipId === 'string' && typeof t.rightClipId === 'string'
+      )
+    : []
+
+  const project: Project = {
+    id: typeof obj.id === 'string' && obj.id ? obj.id : `proj-${Date.now()}`,
+    schemaVersion: PROJECT_SCHEMA_VERSION,
+    revision: typeof obj.revision === 'number' && obj.revision > 0 ? obj.revision : 1,
+    name: typeof obj.name === 'string' && obj.name ? obj.name : 'Dự án chưa đặt tên',
+    aspectRatio: ratio,
+    width,
+    height,
+    originalWidth: Number(obj.originalWidth) > 0 ? Number(obj.originalWidth) : width,
+    originalHeight: Number(obj.originalHeight) > 0 ? Number(obj.originalHeight) : height,
+    fps,
+    tracks,
+    media,
+    markers: Array.isArray(obj.markers) ? (obj.markers as Project['markers']) : [],
+    transitions,
+    transcript: Array.isArray(obj.transcript) ? (obj.transcript as Project['transcript']) : [],
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
+    importedFromCapCut: Boolean(obj.importedFromCapCut),
+    thumbnail: typeof obj.thumbnail === 'string' ? obj.thumbnail : undefined,
+    canvasBgMode: obj.canvasBgMode === 'blur' ? 'blur' : 'color',
+    canvasBgColor: typeof obj.canvasBgColor === 'string' ? obj.canvasBgColor : '#000000',
+    recentBgColors: Array.isArray(obj.recentBgColors)
+      ? (obj.recentBgColors as string[])
+      : ['#000000', '#FFFFFF', '#0F172A', '#00C4CC'],
+    brandColors: Array.isArray(obj.brandColors)
+      ? (obj.brandColors as string[])
+      : ['#090C14', '#00C4CC', '#F2F5F7'],
+    ...(Object.keys(unknownFields).length > 0 ? { unknownFields } : {}),
+  }
+
+  return {
+    project,
+    migrated: prevVersion < PROJECT_SCHEMA_VERSION,
+    warnings,
+  }
+}
+
+export interface ClipJunction {
+  trackId: string
+  leftClip: Clip
+  rightClip: Clip
+  boundaryTime: number
+  transition?: TimelineTransition
+}
+
+export function findTrackJunctions(project: Project, trackId?: string): ClipJunction[] {
+  const junctions: ClipJunction[] = []
+  const existing = project.transitions || []
+  for (const tr of project.tracks) {
+    if (trackId && tr.id !== trackId) continue
+    if (tr.type === 'audio' || tr.type === 'effect' || tr.type === 'adjustment') continue
+    const sorted = [...tr.clips].sort((a, b) => a.start - b.start)
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const leftClip = sorted[i]
+      const rightClip = sorted[i + 1]
+      const leftEnd = leftClip.start + leftClip.duration
+      if (Math.abs(leftEnd - rightClip.start) <= 0.08) {
+        const trans = existing.find(
+          (t) => t.trackId === tr.id && t.leftClipId === leftClip.id && t.rightClipId === rightClip.id
+        )
+        junctions.push({
+          trackId: tr.id,
+          leftClip,
+          rightClip,
+          boundaryTime: Number(((leftEnd + rightClip.start) / 2).toFixed(3)),
+          transition: trans,
+        })
+      }
+    }
+  }
+  return junctions
+}
+
+export function applyTransitionToJunction(
+  project: Project,
+  trackId: string,
+  leftClipId: string,
+  rightClipId: string,
+  transitionId: string,
+  name: string,
+  duration = 0.6
+): { project: Project; transition?: TimelineTransition } {
+  const tr = project.tracks.find((t) => t.id === trackId)
+  if (!tr || tr.locked) return { project }
+  const leftClip = tr.clips.find((c) => c.id === leftClipId)
+  const rightClip = tr.clips.find((c) => c.id === rightClipId)
+  if (!leftClip || !rightClip) return { project }
+
+  const maxAllowed = Math.max(0.15, Math.min(leftClip.duration, rightClip.duration) * 0.8)
+  const clampedDur = Number(Math.max(0.15, Math.min(maxAllowed, duration)).toFixed(2))
+  const existing = (project.transitions || []).filter(
+    (t) => !(t.trackId === trackId && t.leftClipId === leftClipId && t.rightClipId === rightClipId)
+  )
+  const trans: TimelineTransition = {
+    id: `trans-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    trackId,
+    leftClipId,
+    rightClipId,
+    transitionId,
+    name,
+    duration: clampedDur,
+  }
+  return {
+    transition: trans,
+    project: {
+      ...project,
+      transitions: [...existing, trans],
+    },
+  }
+}
+
+export function updateJunctionTransition(
+  project: Project,
+  id: string,
+  patch: Partial<Pick<TimelineTransition, 'duration' | 'transitionId' | 'name'>>
+): Project {
+  return {
+    ...project,
+    transitions: (project.transitions || []).map((t) => (t.id === id ? { ...t, ...patch } : t)),
+  }
+}
+
+export function removeJunctionTransition(project: Project, id: string): Project {
+  return {
+    ...project,
+    transitions: (project.transitions || []).filter((t) => t.id !== id),
+  }
+}
+
+export function parseAssTimestamp(ts: string): number {
+  const m = /(\d+):(\d+):(\d+)[.,](\d+)/.exec(ts.trim())
+  if (!m) return 0
+  const frac = m[4].length === 2 ? Number(m[4]) / 100 : Number(m[4]) / 1000
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + frac
+}
+
+export function parseCaptionsFile(
+  rawText: string,
+  filename: string,
+  trackId: string
+): { clips: Clip[]; warnings: string[]; format: 'srt' | 'vtt' | 'ass' | 'lrc' } {
+  const ext = filename.toLowerCase().split('.').pop() || ''
+  const warnings: string[] = []
+  const cleaned = rawText.replace(/^\uFEFF/, '').trim()
+
+  if (ext === 'ass' || cleaned.includes('[Events]') || cleaned.includes('Dialogue:')) {
+    const clips: Clip[] = []
+    let hadAssTags = false
+    for (const line of cleaned.split(/\r?\n/)) {
+      if (!line.startsWith('Dialogue:')) continue
+      const body = line.slice('Dialogue:'.length)
+      const parts = body.split(',')
+      if (parts.length < 10) continue
+      const start = parseAssTimestamp(parts[1])
+      const end = parseAssTimestamp(parts[2])
+      const rawContent = parts.slice(9).join(',')
+      if (/\{[^}]+\}/.test(rawContent)) hadAssTags = true
+      const content = rawContent
+        .replace(/\{[^}]*\}/g, '')
+        .replace(/\\N/gi, '\n')
+        .replace(/\\n/g, '\n')
+        .trim()
+      if (!content) continue
+      const dur = Math.max(0.2, Number((end - start).toFixed(3)))
+      clips.push(
+        createDefaultClip({
+          id: `cap-ass-${Date.now()}-${clips.length}`,
+          trackId,
+          name: content.slice(0, 22),
+          kind: 'text',
+          start: Number(Math.max(0, start).toFixed(3)),
+          duration: dur,
+          y: 62,
+          text: {
+            ...DEFAULT_TEXT_STYLE,
+            content,
+            fontSize: 44,
+            bgEnabled: true,
+            bgColor: '#000000',
+            bgOpacity: 70,
+            strokeWidth: 2,
+          },
+        })
+      )
+    }
+    if (hadAssTags) {
+      warnings.push('Một số kiểu/hiệu ứng nâng cao của tệp ASS đã được quy đổi về chữ chuẩn.')
+    }
+    return { clips, warnings, format: 'ass' }
+  }
+
+  if (ext === 'lrc' || /^\[\d{1,2}:\d{2}(?:[.,]\d{1,3})?\]/m.test(cleaned)) {
+    const entries: { start: number; content: string }[] = []
+    for (const line of cleaned.split(/\r?\n/)) {
+      const m = /^\[(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?\](.*)$/.exec(line.trim())
+      if (!m) continue
+      const mins = Number(m[1])
+      const secs = Number(m[2])
+      const fracStr = m[3] || '0'
+      const frac = fracStr.length === 2 ? Number(fracStr) / 100 : Number(fracStr) / 1000
+      const start = mins * 60 + secs + frac
+      const content = m[4].trim()
+      if (content) entries.push({ start, content })
+    }
+    entries.sort((a, b) => a.start - b.start)
+    const clips: Clip[] = entries.map((e, i) => {
+      const nextStart = entries[i + 1]?.start
+      const dur = nextStart && nextStart > e.start ? Math.min(6, Math.max(0.4, nextStart - e.start)) : 3.0
+      return createDefaultClip({
+        id: `cap-lrc-${Date.now()}-${i}`,
+        trackId,
+        name: e.content.slice(0, 22),
+        kind: 'text',
+        start: Number(e.start.toFixed(3)),
+        duration: Number(dur.toFixed(3)),
+        y: 62,
+        text: {
+          ...DEFAULT_TEXT_STYLE,
+          content: e.content,
+          fontSize: 44,
+          bgEnabled: true,
+          bgColor: '#000000',
+          bgOpacity: 70,
+          strokeWidth: 2,
+        },
+      })
+    })
+    return { clips, warnings, format: 'lrc' }
+  }
+
+  const format = ext === 'vtt' || /^WEBVTT/i.test(cleaned) ? 'vtt' : 'srt'
+  const clips = parseSrtCaptions(cleaned, trackId)
+  return { clips, warnings, format }
+}
+
+export function mergeAdjacentTextClips(project: Project, firstId: string, secondId: string): Project {
+  const a = findClip(project, firstId)
+  const b = findClip(project, secondId)
+  if (!a || !b || a.track.id !== b.track.id || a.track.locked) return project
+  if (a.clip.kind !== 'text' || b.clip.kind !== 'text') return project
+  const [left, right] = a.clip.start <= b.clip.start ? [a.clip, b.clip] : [b.clip, a.clip]
+  const end = Math.max(left.start + left.duration, right.start + right.duration)
+  const mergedContent = `${left.text?.content || ''} ${right.text?.content || ''}`.trim()
+  const merged: Clip = {
+    ...left,
+    name: mergedContent.slice(0, 24) || left.name,
+    duration: Number((end - left.start).toFixed(3)),
+    text: {
+      ...(left.text || DEFAULT_TEXT_STYLE),
+      content: mergedContent,
+    },
+  }
+  return {
+    ...project,
+    tracks: project.tracks.map((tr) =>
+      tr.id === a.track.id
+        ? {
+            ...tr,
+            clips: tr.clips.filter((c) => c.id !== right.id).map((c) => (c.id === left.id ? merged : c)),
+          }
+        : tr
+    ),
+  }
+}
+
+export function relinkMediaAsset(
+  project: Project,
+  mediaId: string,
+  newSrc: string,
+  newName?: string,
+  newDuration?: number
+): Project {
+  return {
+    ...project,
+    media: project.media.map((m) =>
+      m.id === mediaId
+        ? {
+            ...m,
+            src: newSrc,
+            name: newName || m.name,
+            duration: newDuration ?? m.duration,
+            status: 'ready',
+            errorMessage: undefined,
+          }
+        : m
+    ),
+    tracks: project.tracks.map((tr) => ({
+      ...tr,
+      clips: tr.clips.map((c) =>
+        c.mediaId === mediaId
+          ? {
+              ...c,
+              src: newSrc,
+              sourceDuration: newDuration ?? c.sourceDuration,
+            }
+          : c
+      ),
+    })),
+  }
 }

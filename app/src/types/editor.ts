@@ -1,4 +1,34 @@
-export type AspectRatio = '16:9' | '9:16' | '1:1' | '4:5' | '4:3' | '21:9'
+export type AspectRatio = 'original' | '16:9' | '4:3' | '2:1' | '9:16' | '1:1' | '3:4' | '4:5' | '21:9'
+
+export const PROJECT_SCHEMA_VERSION = 2
+export const TIME_TICKS_PER_SEC = 1_000_000
+
+export function secToTicks(sec: number): number {
+  if (!Number.isFinite(sec)) return 0
+  return Math.round(sec * TIME_TICKS_PER_SEC)
+}
+
+export function ticksToSec(ticks: number): number {
+  if (!Number.isFinite(ticks)) return 0
+  return Number((ticks / TIME_TICKS_PER_SEC).toFixed(6))
+}
+
+export function frameIndexAt(sec: number, fps: number): number {
+  const safeFps = Math.max(1, fps || 30)
+  return Math.max(0, Math.floor((sec + 1e-6) * safeFps))
+}
+
+export function frameTimeAt(frameIndex: number, fps: number): number {
+  const safeFps = Math.max(1, fps || 30)
+  return ticksToSec(Math.round((Math.max(0, frameIndex) / safeFps) * TIME_TICKS_PER_SEC))
+}
+
+export function clipContainsTime(start: number, duration: number, time: number): boolean {
+  const t = secToTicks(time)
+  const s = secToTicks(start)
+  const e = s + Math.max(0, secToTicks(duration))
+  return t >= s && t < e
+}
 
 export type TrackType = 'video' | 'overlay' | 'adjustment' | 'effect' | 'sticker' | 'text' | 'audio'
 
@@ -219,6 +249,16 @@ export interface Track {
   clips: Clip[]
 }
 
+export interface TimelineTransition {
+  id: string
+  trackId: string
+  leftClipId: string
+  rightClipId: string
+  transitionId: string
+  name: string
+  duration: number
+}
+
 export interface MediaAsset {
   id: string
   name: string
@@ -230,6 +270,10 @@ export interface MediaAsset {
   thumbnail?: string
   waveform?: number[]
   storedLocally?: boolean
+  origin?: 'uploaded' | 'generated' | 'demo'
+  status?: 'reading' | 'ready' | 'error'
+  errorMessage?: string
+  hasAudio?: boolean
   createdAt: string
 }
 
@@ -240,30 +284,67 @@ export interface BeatMarker {
   color: string
 }
 
+export interface TranscriptWord {
+  id: string
+  text: string
+  start: number
+  end: number
+  markedForCut?: boolean
+}
+
 export interface Project {
   id: string
+  schemaVersion?: number
+  revision?: number
   name: string
   aspectRatio: AspectRatio
   width: number
   height: number
+  originalWidth?: number
+  originalHeight?: number
   fps: number
   tracks: Track[]
   media: MediaAsset[]
   markers: BeatMarker[]
+  transitions?: TimelineTransition[]
+  transcript?: TranscriptWord[]
   updatedAt: string
   importedFromCapCut?: boolean
   thumbnail?: string
   canvasBgMode?: 'color' | 'blur'
   canvasBgColor?: string
+  recentBgColors?: string[]
+  brandColors?: string[]
+  unknownFields?: Record<string, unknown>
 }
 
-export const ASPECT_RATIOS: Record<AspectRatio, { label: string; width: number; height: number }> = {
-  '16:9': { label: '16:9 Landscape', width: 1920, height: 1080 },
-  '9:16': { label: '9:16 TikTok / Reels', width: 1080, height: 1920 },
-  '1:1': { label: '1:1 Square', width: 1080, height: 1080 },
-  '4:5': { label: '4:5 Portrait', width: 1080, height: 1350 },
-  '4:3': { label: '4:3 Classic', width: 1440, height: 1080 },
-  '21:9': { label: '21:9 Cinema', width: 2560, height: 1080 },
+export interface UiPreferences {
+  uiMode: 'capcut-vn' | 'legacy'
+  theme: 'light' | 'dark'
+  language: 'vi' | 'en'
+  sidebarCollapsed: boolean
+}
+
+export const DEFAULT_UI_PREFS: UiPreferences = {
+  uiMode: 'capcut-vn',
+  theme: 'light',
+  language: 'vi',
+  sidebarCollapsed: false,
+}
+
+export const PRIMARY_ASPECT_RATIOS: AspectRatio[] = ['original', '16:9', '4:3', '2:1', '9:16', '1:1', '3:4']
+export const EXTENDED_ASPECT_RATIOS: AspectRatio[] = ['4:5', '21:9']
+
+export const ASPECT_RATIOS: Record<AspectRatio, { label: string; viLabel: string; width: number; height: number }> = {
+  original: { label: 'Original', viLabel: 'Gốc', width: 1920, height: 1080 },
+  '16:9': { label: '16:9 Landscape', viLabel: '16:9 Ngang', width: 1920, height: 1080 },
+  '4:3': { label: '4:3 Classic', viLabel: '4:3 Cổ điển', width: 1440, height: 1080 },
+  '2:1': { label: '2:1 Univisium', viLabel: '2:1 Rộng', width: 2160, height: 1080 },
+  '9:16': { label: '9:16 TikTok / Reels', viLabel: '9:16 Dọc', width: 1080, height: 1920 },
+  '1:1': { label: '1:1 Square', viLabel: '1:1 Vuông', width: 1080, height: 1080 },
+  '3:4': { label: '3:4 Portrait', viLabel: '3:4 Chân dung', width: 1080, height: 1440 },
+  '4:5': { label: '4:5 Portrait', viLabel: '4:5 Dọc 4:5', width: 1080, height: 1350 },
+  '21:9': { label: '21:9 Cinema', viLabel: '21:9 Điện ảnh', width: 2560, height: 1080 },
 }
 
 export const DEFAULT_ADJUSTMENTS: ColorAdjustment = {
