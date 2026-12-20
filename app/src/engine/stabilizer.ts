@@ -156,16 +156,36 @@ function estimatePairwiseMotion(
   return { dxPx, dyPx, daRad }
 }
 
+export const STABILIZE_MAX_SAMPLES = 480
+export const STABILIZE_OPEN_TIMEOUT_MS = 5000
+
+export function computeStabilizeSampleCount(durationSec: number): number {
+  const span = Math.max(0.2, durationSec)
+  return Math.max(8, Math.min(STABILIZE_MAX_SAMPLES, Math.round(span * 6)))
+}
+
+export function computeStabilizeSmoothRadius(level: StabilizeLevel, sampleFps: number): number {
+  const fps = Math.max(0.2, Math.min(60, Number.isFinite(sampleFps) && sampleFps > 0 ? sampleFps : 6))
+  if (level === 'minimal') {
+    return Math.max(0.75, Math.min(48, 0.5 * fps))
+  }
+  if (level === 'most_stable') {
+    return Math.max(2.0, Math.min(48, 1.85 * fps))
+  }
+  return Math.max(1.25, Math.min(48, 1.0 * fps))
+}
+
 function gaussianSmooth(arr: number[], radius: number): number[] {
   if (arr.length <= 2 || radius <= 0) return [...arr]
   const out = new Array<number>(arr.length)
-  const sigma = Math.max(0.8, radius * 0.55)
+  const intRadius = Math.max(1, Math.ceil(radius))
+  const sigma = Math.max(0.45, radius * 0.55)
   const twoSigmaSq = 2 * sigma * sigma
   for (let i = 0; i < arr.length; i++) {
     let sum = 0
     let wSum = 0
-    const lo = Math.max(0, i - radius)
-    const hi = Math.min(arr.length - 1, i + radius)
+    const lo = Math.max(0, i - intRadius)
+    const hi = Math.min(arr.length - 1, i + intRadius)
     for (let j = lo; j <= hi; j++) {
       const dist = j - i
       const w = Math.exp(-(dist * dist) / twoSigmaSq)
@@ -214,16 +234,20 @@ export function analyzeLumaFramesStabilize(
     cumA[i] = cumA[i - 1] + motion.daRad
   }
 
+  const spanSec = n >= 2 ? frames[n - 1].time - frames[0].time : 0
+  const sampleFps = n >= 2 && spanSec > 0 ? (n - 1) / spanSec : 6
+  const smoothRadius = computeStabilizeSmoothRadius(level, sampleFps)
+
   const cfg =
     level === 'minimal'
-      ? { radius: 3, blend: 0.62, maxShift: 0.045, maxAngle: 0.025, minCrop: 1.03 }
+      ? { blend: 0.62, maxShift: 0.045, maxAngle: 0.025, minCrop: 1.03 }
       : level === 'most_stable'
-        ? { radius: 11, blend: 1.0, maxShift: 0.14, maxAngle: 0.075, minCrop: 1.12 }
-        : { radius: 6, blend: 0.86, maxShift: 0.085, maxAngle: 0.045, minCrop: 1.07 }
+        ? { blend: 1.0, maxShift: 0.14, maxAngle: 0.075, minCrop: 1.12 }
+        : { blend: 0.86, maxShift: 0.085, maxAngle: 0.045, minCrop: 1.07 }
 
-  const smoothX = gaussianSmooth(cumX, cfg.radius)
-  const smoothY = gaussianSmooth(cumY, cfg.radius)
-  const smoothA = gaussianSmooth(cumA, cfg.radius)
+  const smoothX = gaussianSmooth(cumX, smoothRadius)
+  const smoothY = gaussianSmooth(cumY, smoothRadius)
+  const smoothA = gaussianSmooth(cumA, smoothRadius)
 
   const times = new Array<number>(n)
   const dx = new Array<number>(n)
@@ -353,7 +377,7 @@ async function openAnalysisVideoElement(src: string, mediaCache: MediaElementCac
       clearTimeout(timer)
       resolve(ok)
     }
-    const timer = setTimeout(() => done(v.readyState >= 2), 1800)
+    const timer = setTimeout(() => done(v.readyState >= 2), STABILIZE_OPEN_TIMEOUT_MS)
     v.addEventListener('loadeddata', () => done(true), { once: true })
     v.addEventListener('canplay', () => done(true), { once: true })
     v.addEventListener('error', () => done(false), { once: true })
@@ -409,8 +433,8 @@ export async function analyzeClipStabilize(
       const startSec = 0
       const endSec = Math.max(0.2, srcDur)
       const span = endSec - startSec
-      // Cap total analyzed samples at 180 so even 10-minute videos complete fast and stay compact
-      const sampleCount = Math.max(8, Math.min(180, Math.round(span * 6)))
+      // Cap total analyzed samples at 480 so both short and 10-minute videos stay accurate & compact
+      const sampleCount = computeStabilizeSampleCount(span)
       const tw = 96
       const th = Math.max(54, Math.round((project.height / Math.max(1, project.width)) * tw))
       const canvas = document.createElement('canvas')
@@ -439,7 +463,8 @@ export async function analyzeClipStabilize(
     }
   }
 
-  // Fallback trajectory if video stream couldn't be read (e.g. headless/mock test environment)
+  // Fallback trajectory if video stream couldn't be read (e.g. headless/mock/slow load):
+  // Do NOT persist all-zero fallback into IndexedDB or memory cache so future retries can analyze properly.
   if (frames.length < 2) {
     const span = Math.max(0.5, clip.sourceDuration || clip.duration)
     const fallbackTraj = analyzeLumaFramesStabilize(
@@ -450,8 +475,6 @@ export async function analyzeClipStabilize(
       level,
       key
     )
-    memoryStabilizeCache.set(key, fallbackTraj)
-    await saveIdbCacheEntry(fallbackTraj)
     onProgress?.(100)
     return fallbackTraj
   }

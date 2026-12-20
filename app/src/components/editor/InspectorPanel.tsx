@@ -724,7 +724,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                                 borderColor: active ? 'var(--cc-accent)' : 'var(--cc-border)',
                                 backgroundColor: active ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
                               }}
-                              className="cursor-pointer py-1.5 px-1 rounded-md border text-[10px] font-semibold truncate"
+                              className="cursor-pointer py-1.5 px-1 rounded-md border text-[10px] font-semibold leading-tight text-center flex items-center justify-center"
                             >
                               {lvl.label}
                             </button>
@@ -1413,7 +1413,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             borderColor: 'var(--cc-border)',
             color: 'var(--cc-text-primary)',
           }}
-          className="pointer-events-auto w-[270px] max-h-full rounded-xl border shadow-xl flex flex-col overflow-hidden"
+          className="pointer-events-auto w-[310px] max-w-[calc(100vw-88px)] max-h-full rounded-xl border shadow-xl flex flex-col overflow-hidden"
         >
           <div className="px-3 py-2.5 border-b flex items-center justify-between gap-2 shrink-0" style={{ borderColor: 'var(--cc-border)' }}>
             <span className="text-xs font-bold truncate">{activeGroupSpec.label}</span>

@@ -395,6 +395,13 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
     )
 
     // Header actions: So sánh, Đặt lại, Mặt 1/Mặt 2/Tất cả, Áp dụng cho tất cả
+    const smartDrawer = screen.getByLabelText('Thuộc tính Thông minh')
+    expect(smartDrawer.className).toContain('w-[310px]')
+    expect(smartDrawer.className).toContain('max-w-[calc(100vw-88px)]')
+    for (const tabLabel of ['Khuôn mặt', 'Trang điểm', 'Định hình', 'Cơ thể']) {
+      expect(screen.getByRole('tab', { name: tabLabel }).className).not.toContain('truncate')
+    }
+
     const compareBtn = screen.getByRole('button', { name: /So sánh/ })
     expect(compareBtn.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(compareBtn)
@@ -443,6 +450,11 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
       expect(screen.getByRole('button', { name: cat })).toBeTruthy()
     }
     fireEvent.click(screen.getByRole('button', { name: 'Son môi' }))
+    const redClassicBtn = screen.getByRole('button', { name: 'Đỏ cổ điển' })
+    const redCherryBtn = screen.getByRole('button', { name: 'Đỏ cherry' })
+    expect(redClassicBtn.parentElement?.className).toContain('grid-cols-2')
+    expect(redClassicBtn.innerHTML).not.toContain('truncate')
+    expect(redCherryBtn.innerHTML).not.toContain('truncate')
     expect(screen.getByRole('button', { name: 'Lì (Matte)' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Nhung (Velvet)' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Bóng (Gloss)' })).toBeTruthy()
@@ -479,6 +491,9 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
     )
     expect(screen.getByLabelText('Bật ổn định video')).toBeTruthy()
     expect(screen.getByText(/Cắt khung: 110%/)).toBeTruthy()
+    for (const lvlLabel of ['Khuyến nghị', 'Cắt tối thiểu', 'Ổn định nhất']) {
+      expect(screen.getByRole('button', { name: lvlLabel }).className).not.toContain('truncate')
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Ổn định nhất' }))
     expect(onToggleStabilize).toHaveBeenCalledWith(vidClip, true, 'most_stable')
 

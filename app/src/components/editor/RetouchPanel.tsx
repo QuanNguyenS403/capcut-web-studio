@@ -58,7 +58,7 @@ const BeautySlider: React.FC<{
 }> = ({ label, value, min, max, unit = '', onStartDrag, onChange }) => (
   <div className="space-y-1">
     <div className="flex items-center justify-between text-[11px]">
-      <span className="opacity-85 truncate">{label}</span>
+      <span className="opacity-85 leading-tight pr-2">{label}</span>
       <span className="font-mono text-[10px] opacity-75 shrink-0">
         {value}
         {unit}
@@ -251,7 +251,7 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
             role="tab"
             aria-selected={tab === id}
             onClick={() => setTab(id)}
-            className={`cursor-pointer py-1 px-0.5 rounded-md text-[10px] font-semibold truncate ${
+            className={`cursor-pointer py-1.5 px-1 rounded-md text-[10px] font-semibold leading-tight text-center flex items-center justify-center ${
               tab === id ? 'bg-[#00C4CC] text-white' : 'opacity-70 hover:opacity-100'
             }`}
           >
@@ -404,7 +404,7 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
                         className="w-3.5 h-3.5 rounded-full border border-black/15 shrink-0"
                         style={{ backgroundColor: look.previewColor === 'transparent' ? 'var(--cc-surface)' : look.previewColor }}
                       />
-                      <span className="truncate">{look.name}</span>
+                      <span className="leading-tight">{look.name}</span>
                     </button>
                   )
                 })}
@@ -443,7 +443,7 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
                       Đang dùng theo bộ "{activeLook?.name}" (chọn mẫu bên dưới để tùy chỉnh riêng)
                     </div>
                   )}
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     {presets.map((p) => {
                       const isSel = current.presetId === p.id
                       return (
@@ -462,7 +462,7 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
                             borderColor: isSel ? 'var(--cc-accent)' : 'var(--cc-border)',
                             backgroundColor: isSel ? 'rgba(0,196,204,0.14)' : 'var(--cc-surface-muted)',
                           }}
-                          className="cursor-pointer px-1.5 py-1.5 rounded-lg border text-[10px] font-medium flex items-center gap-1 text-left"
+                          className="cursor-pointer px-2 py-1.5 rounded-lg border text-[10px] font-medium flex items-center gap-1.5 text-left"
                         >
                           {p.color && (
                             <span
@@ -470,7 +470,7 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
                               style={{ backgroundColor: p.color === 'transparent' ? 'var(--cc-surface)' : p.color }}
                             />
                           )}
-                          <span className="truncate">{p.name}</span>
+                          <span className="leading-tight">{p.name}</span>
                         </button>
                       )
                     })}
