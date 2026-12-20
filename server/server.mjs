@@ -337,7 +337,16 @@ export function createCapCutServer(options = {}) {
   ).trim().toLowerCase()
   const ffmpegPreset = allowedPresets.has(rawPreset) ? rawPreset : 'veryfast'
   const exportTimeoutMs = Math.max(1000, Number(options.exportTimeoutMs ?? process.env.EXPORT_TIMEOUT_MS ?? 180_000) || 180_000)
-  const exportTtlHours = Number(options.exportTtlHours ?? process.env.EXPORT_TTL_HOURS ?? 24)
+  const rawExportTtl = options.exportTtlHours ?? process.env.EXPORT_TTL_HOURS
+  const parsedExportTtl =
+    rawExportTtl === undefined ||
+    rawExportTtl === '' ||
+    ['0', 'inf', 'infinity', 'infinite', 'unlimited', 'none', 'never', '-1'].includes(
+      String(rawExportTtl).trim().toLowerCase()
+    )
+      ? 0
+      : Number(rawExportTtl)
+  const exportTtlHours = Number.isFinite(parsedExportTtl) && parsedExportTtl > 0 ? parsedExportTtl : 0
 
   fs.mkdirSync(dataDir, { recursive: true })
   fs.mkdirSync(mediaDir, { recursive: true })

@@ -15,7 +15,7 @@ services:
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-512}"
       MAX_CONCURRENT_EXPORTS: "${MAX_CONCURRENT_EXPORTS:-2}"
       MAX_QUEUED_EXPORTS: "${MAX_QUEUED_EXPORTS:-4}"
-      EXPORT_TTL_HOURS: "${EXPORT_TTL_HOURS:-24}"
+      EXPORT_TTL_HOURS: "${EXPORT_TTL_HOURS:-0}"
     volumes:
       - capcut_data:/app/data
 

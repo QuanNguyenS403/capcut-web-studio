@@ -249,6 +249,10 @@ describe('CapCut Local Sandbox Server', () => {
     const oldTime = new Date(Date.now() - 48 * 3600 * 1000)
     fs.utimesSync(oldFile, oldTime, oldTime)
 
+    const noPurge = instance.cleanupExpiredExports()
+    assert.equal(noPurge.removed, 0)
+    assert.equal(fs.existsSync(oldFile), true)
+
     const { removed } = instance.cleanupExpiredExports(24)
     assert.ok(removed >= 1)
     assert.equal(fs.existsSync(oldFile), false)

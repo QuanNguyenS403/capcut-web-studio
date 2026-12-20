@@ -79,7 +79,7 @@ Render Free supports Docker web services out of the box using the included [`ren
    - `MAX_UPLOAD_MB=128`
    - `MAX_CONCURRENT_EXPORTS=1`
    - `MAX_QUEUED_EXPORTS=3`
-   - `EXPORT_TTL_HOURS=6`
+   - `EXPORT_TTL_HOURS=0` (`0` / `infinite` = keep exports permanently without TTL auto-purge)
    - `FFMPEG_THREADS=2` (optional; `server.mjs` defaults to `2` threads and `-preset veryfast` whenever `MAX_CONCURRENT_EXPORTS <= 1`)
 
 ### Render Free Runtime Notes
@@ -98,7 +98,7 @@ Render Free supports Docker web services out of the box using the included [`ren
    - `PORT=4177` (or let the platform inject `PORT`)
    - `DATA_DIR=/app/data`
    - `MAX_CONCURRENT_EXPORTS=2`
-   - `EXPORT_TTL_HOURS=24`
+   - `EXPORT_TTL_HOURS=0`
 5. Configure health check path: `/api/health`.
 
 ---
@@ -114,6 +114,6 @@ Render Free supports Docker web services out of the box using the included [`ren
 | `MAX_UPLOAD_MB` | `512` | Max upload / render body size in MB |
 | `MAX_CONCURRENT_EXPORTS` | `2` | Max simultaneous FFmpeg transcodes |
 | `MAX_QUEUED_EXPORTS` | `4` | Max waiting export requests before returning `503` |
-| `EXPORT_TTL_HOURS` | `24` | Auto-purge expired rendered files older than N hours |
+| `EXPORT_TTL_HOURS` | `0` | Auto-purge rendered files older than N hours (`0` / `infinite` disables auto-purge) |
 | `FFMPEG_THREADS` | `2` (when `MAX_CONCURRENT_EXPORTS <= 1`, else `4`) | Worker thread cap passed to `ffmpeg -threads` |
 | `FFMPEG_PRESET` | `veryfast` (when `MAX_CONCURRENT_EXPORTS <= 1`, else `fast`) | `libx264` encoding preset for MP4/MOV exports |
