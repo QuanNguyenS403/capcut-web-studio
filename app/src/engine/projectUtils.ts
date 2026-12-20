@@ -251,6 +251,14 @@ export function updateClipInProject(project: Project, clipId: string, updater: (
   }
 }
 
+function cloneClipRecord(clip: Clip): Clip {
+  try {
+    return structuredClone(clip)
+  } catch {
+    return JSON.parse(JSON.stringify(clip)) as Clip
+  }
+}
+
 export function splitClipAtTime(project: Project, clipId: string, splitTime: number): { project: Project; rightClipId?: string } {
   const found = findClip(project, clipId)
   if (!found) return { project }
@@ -265,19 +273,21 @@ export function splitClipAtTime(project: Project, clipId: string, splitTime: num
   const rightDur = Number((clip.duration - leftDur).toFixed(3))
   const rightId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
 
+  const leftBase = cloneClipRecord(clip)
   const leftClip: Clip = {
-    ...clip,
+    ...leftBase,
     duration: leftDur,
-    keyframes: clip.keyframes.filter((k) => k.time <= leftDur),
+    keyframes: leftBase.keyframes.filter((k) => k.time <= leftDur),
   }
 
+  const rightBase = cloneClipRecord(clip)
   const rightClip: Clip = {
-    ...clip,
+    ...rightBase,
     id: rightId,
     start: Number(splitTime.toFixed(3)),
     duration: rightDur,
     sourceStart: Number((clip.sourceStart + leftDur * (clip.speed.rate || 1)).toFixed(3)),
-    keyframes: clip.keyframes
+    keyframes: rightBase.keyframes
       .filter((k) => k.time > leftDur)
       .map((k) => ({ ...k, time: Number((k.time - leftDur).toFixed(3)) })),
   }
@@ -308,15 +318,18 @@ export function deleteLeftOfPlayhead(project: Project, clipId: string, playheadT
     return project
   }
   const cutDur = Number((playheadTime - clip.start).toFixed(3))
-  return updateClipInProject(project, clipId, (c) => ({
-    ...c,
-    start: Number(playheadTime.toFixed(3)),
-    duration: Number((c.duration - cutDur).toFixed(3)),
-    sourceStart: Number((c.sourceStart + cutDur * (c.speed.rate || 1)).toFixed(3)),
-    keyframes: c.keyframes
-      .filter((k) => k.time >= cutDur)
-      .map((k) => ({ ...k, time: Number((k.time - cutDur).toFixed(3)) })),
-  }))
+  return updateClipInProject(project, clipId, (c) => {
+    const cloned = cloneClipRecord(c)
+    return {
+      ...cloned,
+      start: Number(playheadTime.toFixed(3)),
+      duration: Number((cloned.duration - cutDur).toFixed(3)),
+      sourceStart: Number((cloned.sourceStart + cutDur * (cloned.speed.rate || 1)).toFixed(3)),
+      keyframes: cloned.keyframes
+        .filter((k) => k.time >= cutDur)
+        .map((k) => ({ ...k, time: Number((k.time - cutDur).toFixed(3)) })),
+    }
+  })
 }
 
 export function deleteRightOfPlayhead(project: Project, clipId: string, playheadTime: number): Project {
@@ -327,11 +340,14 @@ export function deleteRightOfPlayhead(project: Project, clipId: string, playhead
     return project
   }
   const newDur = Number((playheadTime - clip.start).toFixed(3))
-  return updateClipInProject(project, clipId, (c) => ({
-    ...c,
-    duration: newDur,
-    keyframes: c.keyframes.filter((k) => k.time <= newDur),
-  }))
+  return updateClipInProject(project, clipId, (c) => {
+    const cloned = cloneClipRecord(c)
+    return {
+      ...cloned,
+      duration: newDur,
+      keyframes: cloned.keyframes.filter((k) => k.time <= newDur),
+    }
+  })
 }
 
 export function deleteClipFromProject(project: Project, clipId: string, ripple = false): Project {

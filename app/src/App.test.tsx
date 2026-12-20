@@ -331,4 +331,174 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
     expect(within(timeline).getByText('00:10:00')).toBeTruthy()
     expect(within(timeline).getByTitle('podcast-10min.mp4 (600.00s)')).toBeTruthy()
   })
+
+  it('renders full CapCut Stabilize (Basic, video-only) & 4-tab Retouch/Makeup/Reshape/Body (Smart) UI with Legacy sync', () => {
+    const imgClip = createDefaultClip({
+      id: 'img-retouch-1',
+      trackId: 'tr-vid',
+      name: 'Portrait.png',
+      kind: 'image',
+      start: 0,
+      duration: 5,
+    })
+    const vidClip = createDefaultClip({
+      id: 'vid-stab-ui-1',
+      trackId: 'tr-vid',
+      name: 'Vlog.mp4',
+      kind: 'video',
+      start: 0,
+      duration: 5,
+      stabilize: true,
+      stabilizeConfig: {
+        enabled: true,
+        level: 'recommended',
+        progress: 100,
+        status: 'ready',
+        cropScale: 1.1,
+      },
+    })
+
+    const onUpdateClip = vi.fn()
+    const onToggleKeyframe = vi.fn()
+    const onRemoveEffect = vi.fn()
+    const onToggleStabilize = vi.fn()
+    const onApplyBeautyToAllClips = vi.fn()
+
+    // 1. Image clip: Cơ bản must NOT show Stabilize; Thông minh shows full 4-tab Làm đẹp
+    const { rerender } = render(
+      <InspectorPanel
+        clip={imgClip}
+        uiPrefs={DEFAULT_UI_PREFS}
+        playheadTime={1}
+        activeGroup="basic"
+        onUpdateClip={onUpdateClip}
+        onToggleKeyframe={onToggleKeyframe}
+        onRemoveEffect={onRemoveEffect}
+        onToggleStabilize={onToggleStabilize}
+        onApplyBeautyToAllClips={onApplyBeautyToAllClips}
+      />
+    )
+    expect(screen.queryByLabelText('Bật ổn định video')).toBeNull()
+
+    rerender(
+      <InspectorPanel
+        clip={imgClip}
+        uiPrefs={DEFAULT_UI_PREFS}
+        playheadTime={1}
+        activeGroup="smart"
+        onUpdateClip={onUpdateClip}
+        onToggleKeyframe={onToggleKeyframe}
+        onRemoveEffect={onRemoveEffect}
+        onToggleStabilize={onToggleStabilize}
+        onApplyBeautyToAllClips={onApplyBeautyToAllClips}
+      />
+    )
+
+    // Header actions: So sánh, Đặt lại, Mặt 1/Mặt 2/Tất cả, Áp dụng cho tất cả
+    const compareBtn = screen.getByRole('button', { name: /So sánh/ })
+    expect(compareBtn.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(compareBtn)
+    expect(compareBtn.getAttribute('aria-pressed')).toBe('true')
+
+    expect(screen.getByRole('button', { name: 'Tất cả' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Mặt 1' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Mặt 2' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Áp dụng cho tất cả/ }))
+    expect(onApplyBeautyToAllClips).toHaveBeenCalledTimes(1)
+
+    // Tab 1: Khuôn mặt (10 skin tone buttons: Không + 9 swatches, plus Độ ấm/Cường độ when picked, plus 9 sliders)
+    fireEvent.click(screen.getByRole('button', { name: 'Tông da Trắng sứ' }))
+    expect(onUpdateClip).toHaveBeenCalledWith(
+      imgClip.id,
+      expect.objectContaining({
+        retouch: expect.objectContaining({ skinToneId: 'porcelain', skinToneWarmth: 0, skinToneIntensity: 70 }),
+      })
+    )
+    const smoothSlider = screen.getByLabelText('Mịn da') as HTMLInputElement
+    fireEvent.change(smoothSlider, { target: { value: '65' } })
+    expect(onUpdateClip).toHaveBeenCalledWith(
+      imgClip.id,
+      expect.objectContaining({
+        beautySmooth: 65,
+        retouch: expect.objectContaining({ smooth: 65 }),
+      })
+    )
+
+    // Tab 2: Trang điểm (all 11 categories, Lipstick finishes, Blush styles)
+    fireEvent.click(screen.getByRole('tab', { name: 'Trang điểm' }))
+    for (const cat of [
+      'Bộ trang điểm',
+      'Son môi',
+      'Má hồng',
+      'Phấn mắt',
+      'Lông mi',
+      'Kẻ mắt',
+      'Chân mày',
+      'Tạo khối',
+      'Bắt sáng',
+      'Tàn nhang',
+      'Màu mắt / Lens',
+    ]) {
+      expect(screen.getByRole('button', { name: cat })).toBeTruthy()
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Son môi' }))
+    expect(screen.getByRole('button', { name: 'Lì (Matte)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Nhung (Velvet)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Bóng (Gloss)' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Má hồng' }))
+    expect(screen.getByRole('button', { name: 'Cổ điển' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Nắng hè' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Nâng gò má' })).toBeTruthy()
+
+    // Tab 3: Định hình (5 sub-groups, 25 sliders total)
+    fireEvent.click(screen.getByRole('tab', { name: 'Định hình' }))
+    let reshapeSliderCount = 0
+    for (const grpName of ['Khuôn mặt', 'Mắt', 'Mũi', 'Miệng', 'Chân mày']) {
+      fireEvent.click(screen.getByRole('button', { name: grpName }))
+      reshapeSliderCount += screen.getAllByRole('slider').length
+    }
+    expect(reshapeSliderCount).toBe(25)
+
+    // Tab 4: Cơ thể (12 sliders)
+    fireEvent.click(screen.getByRole('tab', { name: 'Cơ thể' }))
+    expect(screen.getAllByRole('slider').length).toBe(12)
+
+    // 2. Video clip: Cơ bản shows Stabilize toggle + 3 levels
+    rerender(
+      <InspectorPanel
+        clip={vidClip}
+        uiPrefs={DEFAULT_UI_PREFS}
+        playheadTime={1}
+        activeGroup="basic"
+        onUpdateClip={onUpdateClip}
+        onToggleKeyframe={onToggleKeyframe}
+        onRemoveEffect={onRemoveEffect}
+        onToggleStabilize={onToggleStabilize}
+      />
+    )
+    expect(screen.getByLabelText('Bật ổn định video')).toBeTruthy()
+    expect(screen.getByText(/Cắt khung: 110%/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ổn định nhất' }))
+    expect(onToggleStabilize).toHaveBeenCalledWith(vidClip, true, 'most_stable')
+
+    // 3. Legacy mode: cutout & enhance tabs synced with new schema
+    const legacyPrefs = { ...DEFAULT_UI_PREFS, uiMode: 'legacy' as const, theme: 'dark' as const }
+    rerender(
+      <InspectorPanel
+        clip={vidClip}
+        uiPrefs={legacyPrefs}
+        playheadTime={1}
+        onUpdateClip={onUpdateClip}
+        onToggleKeyframe={onToggleKeyframe}
+        onRemoveEffect={onRemoveEffect}
+        onToggleStabilize={onToggleStabilize}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'cutout' }))
+    expect(screen.getByText('Smart Cutout (Local)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'enhance' }))
+    expect(screen.getByText('Stabilize Video')).toBeTruthy()
+    expect(screen.getByText('Beauty Smooth')).toBeTruthy()
+  })
 })

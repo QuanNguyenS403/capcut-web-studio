@@ -76,15 +76,18 @@ import {
   createTestFixtureF3,
 } from './engine/testFixtures'
 import { trackClipMotion } from './engine/tracker'
+import { analyzeClipStabilize } from './engine/stabilizer'
 import {
   ASPECT_RATIOS,
   createDefaultClip,
+  DEFAULT_STABILIZE_CONFIG,
   DEFAULT_TEXT_STYLE,
   type AspectRatio,
   type Clip,
   type KeyframeProperty,
   type MediaAsset,
   type Project,
+  type StabilizeLevel,
   type TextStyleConfig,
   type TrackType,
   type TranscriptWord,
@@ -230,6 +233,7 @@ export function App() {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [savedAtLabel, setSavedAtLabel] = useState('Đã lưu')
   const [trackingBusy, setTrackingBusy] = useState(false)
+  const [compareRetouchOriginal, setCompareRetouchOriginal] = useState(false)
   const [brokenMediaIds, setBrokenMediaIds] = useState<string[]>([])
 
   const mediaCacheRef = useRef(createMediaCache())
@@ -237,6 +241,7 @@ export function App() {
   const editorContainerRef = useRef<HTMLDivElement | null>(null)
   const lastSavedRevisionRef = useRef<number>(project.revision || 1)
   const skipNextAutoSaveRef = useRef<boolean>(true)
+  const stabilizeReqRef = useRef<Record<string, number>>({})
 
   const duration = useMemo(() => getProjectDuration(project), [project])
   const selectedMatch = useMemo(() => findClip(project, selectedClipId), [project, selectedClipId])
@@ -378,6 +383,7 @@ export function App() {
   const handleChangeInspectorGroup = useCallback(
     (group: CapCutPropertyGroup | null) => {
       setInspectorGroup(group)
+      if (group !== 'smart') setCompareRetouchOriginal(false)
       if (group && isNarrowDesktop) {
         setAssetDrawerOpen(false)
       }
@@ -398,6 +404,7 @@ export function App() {
   const selectSingleClip = useCallback((clipId: string | null) => {
     setSelectedClipId(clipId)
     setSelectedClipIds(clipId ? [clipId] : [])
+    setCompareRetouchOriginal(false)
   }, [])
 
   const handleSelectClip = useCallback(
@@ -1537,10 +1544,11 @@ export function App() {
         updateClipInProject(prev, selectedClip.id, (c) => ({
           ...c,
           beautySmooth: 45,
+          retouch: { ...c.retouch, smooth: 45, auto: 35 },
           adjustments: { ...c.adjustments, contrast: 14, saturation: 12, sharpen: 35 },
         }))
       )
-      toast.success('Đã áp dụng tăng cường ánh sáng & độ nét')
+      toast.success('Đã áp dụng tăng cường ánh sáng & làm đẹp')
     } else if (tool === 'vocal') {
       commitProject((prev) =>
         updateClipInProject(prev, selectedClip.id, (c) => ({
@@ -1650,6 +1658,130 @@ export function App() {
     )
     toast.success('Đã xóa keyframe theo dõi')
   }
+
+  const handleToggleStabilize = useCallback(
+    async (clip: Clip, enabled: boolean, levelOverride?: StabilizeLevel) => {
+      const level = levelOverride || clip.stabilizeConfig?.level || 'recommended'
+      const reqToken = (stabilizeReqRef.current[clip.id] || 0) + 1
+      stabilizeReqRef.current[clip.id] = reqToken
+
+      if (!enabled) {
+        commitProject((prev) =>
+          updateClipInProject(prev, clip.id, (c) => ({
+            ...c,
+            stabilize: false,
+            stabilizeConfig: {
+              ...(c.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
+              enabled: false,
+              level,
+              progress: 0,
+              status: 'idle',
+              cropScale: 1,
+            },
+          }))
+        )
+        return
+      }
+
+      commitProject((prev) =>
+        updateClipInProject(prev, clip.id, (c) => ({
+          ...c,
+          stabilize: true,
+          stabilizeConfig: {
+            ...(c.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
+            enabled: true,
+            level,
+            progress: 5,
+            status: 'analyzing',
+          },
+        }))
+      )
+
+      try {
+        let lastPct = 5
+        const traj = await analyzeClipStabilize(clip, project, mediaCacheRef.current, level, (pct) => {
+          if (stabilizeReqRef.current[clip.id] !== reqToken) return
+          if (pct - lastPct < 10 && pct < 100) return
+          lastPct = pct
+          setProject((prev) =>
+            updateClipInProject(prev, clip.id, (c) => ({
+              ...c,
+              stabilize: true,
+              stabilizeConfig: {
+                ...(c.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
+                enabled: true,
+                level,
+                progress: pct,
+                status: pct >= 100 ? 'ready' : 'analyzing',
+              },
+            }))
+          )
+        })
+        if (stabilizeReqRef.current[clip.id] !== reqToken) return
+        setProject((prev) =>
+          updateClipInProject(prev, clip.id, (c) => ({
+            ...c,
+            stabilize: true,
+            stabilizeConfig: {
+              ...(c.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
+              enabled: true,
+              level,
+              progress: 100,
+              status: 'ready',
+              cropScale: traj.cropScale,
+              cacheKey: traj.key,
+              errorMessage: undefined,
+            },
+          }))
+        )
+        toast.success(`Đã ổn định video (${Math.round(traj.cropScale * 100)}% khung bù viền)`)
+      } catch (err) {
+        if (stabilizeReqRef.current[clip.id] !== reqToken) return
+        setProject((prev) =>
+          updateClipInProject(prev, clip.id, (c) => ({
+            ...c,
+            stabilize: false,
+            stabilizeConfig: {
+              ...(c.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
+              enabled: false,
+              level,
+              progress: 0,
+              status: 'error',
+              errorMessage: err instanceof Error ? err.message : 'Lỗi phân tích chống rung',
+            },
+          }))
+        )
+      }
+    },
+    [project, commitProject]
+  )
+
+  const handleApplyBeautyToAllClips = useCallback(
+    (sourceClip: Clip) => {
+      let count = 0
+      commitProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((tr) => ({
+          ...tr,
+          clips: tr.clips.map((c) => {
+            if (c.kind !== 'video' && c.kind !== 'image') return c
+            count++
+            return {
+              ...c,
+              retouchTarget: sourceClip.retouchTarget,
+              beautySmooth: sourceClip.beautySmooth,
+              retouch: structuredClone(sourceClip.retouch),
+              makeup: structuredClone(sourceClip.makeup),
+              reshape: structuredClone(sourceClip.reshape),
+              retouchBody: structuredClone(sourceClip.retouchBody),
+            }
+          }),
+        })),
+      }))
+      toast.success(`Đã áp dụng làm đẹp cho ${count} clip`)
+    },
+    [commitProject]
+  )
 
   const handleToggleKeyframe = (clipId: string, property: KeyframeProperty, value: number) => {
     const found = findClip(project, clipId)
@@ -1946,6 +2078,7 @@ export function App() {
               uiPrefs={uiPrefs}
               playheadTime={currentTime}
               trackingBusy={trackingBusy}
+              onBeginUndoStep={() => { setPast((h) => [...h.slice(-39), project]); setFuture([]) }}
               onUpdateClip={handleUpdateClip}
               onUpdateProject={(patch) => commitProject((p) => ({ ...p, ...patch }))}
               onToggleKeyframe={handleToggleKeyframe}
@@ -1958,6 +2091,10 @@ export function App() {
               onClearMotionTrack={handleClearMotionTrack}
               onAnalyzeClipBeats={(clip) => handleDetectBeats(clip)}
               onSpeakTextClip={handleSpeakExistingTextClip}
+              compareRetouchOriginal={compareRetouchOriginal}
+              onToggleCompareRetouch={setCompareRetouchOriginal}
+              onToggleStabilize={(clip, enabled, level) => void handleToggleStabilize(clip, enabled, level)}
+              onApplyBeautyToAllClips={handleApplyBeautyToAllClips}
             />
           )}
         </div>
@@ -2230,6 +2367,7 @@ export function App() {
             onDuplicateSelected={handleDuplicateClip}
             onDeleteSelected={() => handleDeleteClip(false)}
             onMediaMetadataResolved={handleMediaMetadataResolved}
+            compareBeforeClipId={compareRetouchOriginal ? selectedClip?.id : null}
           />
 
           {!isMobile && (
@@ -2241,6 +2379,10 @@ export function App() {
               trackingBusy={trackingBusy}
               activeGroup={inspectorGroup}
               onChangeActiveGroup={handleChangeInspectorGroup}
+              onBeginUndoStep={() => {
+                setPast((h) => [...h.slice(-39), project])
+                setFuture([])
+              }}
               onUpdateClip={handleUpdateClip}
               onUpdateProject={(patch) => commitProject((p) => ({ ...p, ...patch }))}
               onToggleKeyframe={handleToggleKeyframe}
@@ -2256,6 +2398,10 @@ export function App() {
               onClearMotionTrack={handleClearMotionTrack}
               onAnalyzeClipBeats={(clip) => handleDetectBeats(clip)}
               onSpeakTextClip={handleSpeakExistingTextClip}
+              compareRetouchOriginal={compareRetouchOriginal}
+              onToggleCompareRetouch={setCompareRetouchOriginal}
+              onToggleStabilize={(clip, enabled, level) => void handleToggleStabilize(clip, enabled, level)}
+              onApplyBeautyToAllClips={handleApplyBeautyToAllClips}
             />
           )}
         </div>
@@ -2388,6 +2534,10 @@ export function App() {
                     trackingBusy={trackingBusy}
                     activeGroup={inspectorGroup}
                     onChangeActiveGroup={handleChangeInspectorGroup}
+                    onBeginUndoStep={() => {
+                      setPast((h) => [...h.slice(-39), project])
+                      setFuture([])
+                    }}
                     onUpdateClip={handleUpdateClip}
                     onUpdateProject={(patch) => commitProject((p) => ({ ...p, ...patch }))}
                     onToggleKeyframe={handleToggleKeyframe}
@@ -2400,6 +2550,10 @@ export function App() {
                     onClearMotionTrack={handleClearMotionTrack}
                     onAnalyzeClipBeats={(clip) => handleDetectBeats(clip)}
                     onSpeakTextClip={handleSpeakExistingTextClip}
+                    compareRetouchOriginal={compareRetouchOriginal}
+                    onToggleCompareRetouch={setCompareRetouchOriginal}
+                    onToggleStabilize={(clip, enabled, level) => void handleToggleStabilize(clip, enabled, level)}
+                    onApplyBeautyToAllClips={handleApplyBeautyToAllClips}
                   />
                 )}
               </div>

@@ -7,7 +7,9 @@ import {
 import { migrateProjectToV2 } from './projectUtils'
 
 const IDB_NAME = 'capcut_local_studio'
+const IDB_VERSION = 2
 const IDB_STORE = 'projects'
+const IDB_STABILIZE_STORE = 'stabilize_cache'
 const WORKSPACE_STORAGE_KEY = 'capcut_workspace_id'
 const UI_PREFS_STORAGE_KEY = 'capcut_ui_prefs'
 const RECOVERY_PREFIX = 'capcut_recovery_'
@@ -146,11 +148,14 @@ function openIdb(): Promise<IDBDatabase> {
       return
     }
     const timer = setTimeout(() => reject(new Error('IndexedDB timeout')), 1500)
-    const req = indexedDB.open(IDB_NAME, 1)
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION)
     req.onupgradeneeded = () => {
       const db = req.result
       if (!db.objectStoreNames.contains(IDB_STORE)) {
         db.createObjectStore(IDB_STORE, { keyPath: 'id' })
+      }
+      if (!db.objectStoreNames.contains(IDB_STABILIZE_STORE)) {
+        db.createObjectStore(IDB_STABILIZE_STORE, { keyPath: 'key' })
       }
     }
     req.onsuccess = () => {
@@ -328,6 +333,39 @@ export function registerLocalMediaBlobUrl(remoteUrl: string, localBlobUrl: strin
 export function resolveFastMediaSrc(src: string): string {
   if (!src) return src
   return localMediaBlobAliases.get(src) || src
+}
+
+export function getCanonicalMediaKey(clip: { mediaId?: string; src?: string }): string {
+  if (clip.mediaId) return `media:${clip.mediaId}`
+  return `src:${resolveFastMediaSrc(clip.src || '')}`
+}
+
+export async function saveIdbCacheEntry<T extends { key: string }>(entry: T): Promise<void> {
+  try {
+    const db = await openIdb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STABILIZE_STORE, 'readwrite')
+      tx.objectStore(IDB_STABILIZE_STORE).put(entry)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } catch {
+    // ignore in headless / restricted environments
+  }
+}
+
+export async function loadIdbCacheEntry<T>(key: string): Promise<T | null> {
+  try {
+    const db = await openIdb()
+    return await new Promise<T | null>((resolve, reject) => {
+      const tx = db.transaction(IDB_STABILIZE_STORE, 'readonly')
+      const req = tx.objectStore(IDB_STABILIZE_STORE).get(key)
+      req.onsuccess = () => resolve((req.result as T) || null)
+      req.onerror = () => reject(req.error)
+    })
+  } catch {
+    return null
+  }
 }
 
 export function clearLocalMediaBlobAliases(): void {

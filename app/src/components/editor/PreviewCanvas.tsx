@@ -72,6 +72,7 @@ interface PreviewCanvasProps {
   onDuplicateSelected?: () => void
   onDeleteSelected?: () => void
   onMediaMetadataResolved?: (src: string, meta: { duration: number; width?: number; height?: number }) => void
+  compareBeforeClipId?: string | null
 }
 
 export function formatTimecode(sec: number, fps = 30): string {
@@ -119,6 +120,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onDuplicateSelected,
   onDeleteSelected,
   onMediaMetadataResolved,
+  compareBeforeClipId,
 }) => {
   const isLegacy = uiPrefs?.uiMode === 'legacy'
   const [internalZoom, setInternalZoom] = useState<CanvasZoomMode>('fit')
@@ -156,8 +158,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     recordedUndo?: boolean
   } | null>(null)
 
-  const latestRef = useRef({ project, currentTime, selectedClipId: selectedClip?.id, snapGuides, onMediaMetadataResolved })
-  latestRef.current = { project, currentTime, selectedClipId: selectedClip?.id, snapGuides, onMediaMetadataResolved }
+  const latestRef = useRef({ project, currentTime, selectedClipId: selectedClip?.id, snapGuides, onMediaMetadataResolved, compareBeforeClipId })
+  latestRef.current = { project, currentTime, selectedClipId: selectedClip?.id, snapGuides, onMediaMetadataResolved, compareBeforeClipId }
 
   const redrawNow = () => {
     const c = canvasRef.current
@@ -165,7 +167,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     const ctx = c.getContext('2d')
     if (!ctx) return
     const cur = latestRef.current
-    renderProjectFrame(ctx, cur.project, cur.currentTime, mediaCache, cur.selectedClipId, cur.snapGuides)
+    renderProjectFrame(ctx, cur.project, cur.currentTime, mediaCache, cur.selectedClipId, cur.snapGuides, {
+      compareBeforeClipId: cur.compareBeforeClipId,
+    })
   }
 
   // Track stage size for crisp proportional fit sizing
@@ -329,9 +333,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     const canvas = canvasRef.current
     if (canvas) {
       const ctx = canvas.getContext('2d')
-      if (ctx) renderProjectFrame(ctx, project, currentTime, mediaCache, selectedClip?.id, snapGuides)
+      if (ctx) {
+        renderProjectFrame(ctx, project, currentTime, mediaCache, selectedClip?.id, snapGuides, {
+          compareBeforeClipId,
+        })
+      }
     }
-  }, [project, currentTime, isPlaying, muted, selectedClip?.id, snapGuides, mediaCache, canvasRef])
+  }, [project, currentTime, isPlaying, muted, selectedClip?.id, snapGuides, mediaCache, canvasRef, compareBeforeClipId])
 
   const toProjectCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current
@@ -848,6 +856,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {compareBeforeClipId && selectedClip?.id === compareBeforeClipId && (
+            <div className="pointer-events-none absolute top-2 right-2 z-20 px-2.5 py-1 rounded-full bg-black/75 text-white text-[10px] font-semibold">
+              Gốc (Trước làm đẹp)
             </div>
           )}
 

@@ -20,10 +20,13 @@ import {
   X,
 } from 'lucide-react'
 import { ANIMATION_PRESETS, FILTER_PRESETS, SPEED_CURVE_PRESETS } from '../../engine/catalog'
+import { STABILIZE_LEVELS } from '../../engine/retouchCatalog'
 import { TEXT_EFFECT_PRESETS } from './AssetSidebar'
+import { RetouchPanel } from './RetouchPanel'
 import {
   ASPECT_RATIOS,
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_STABILIZE_CONFIG,
   DEFAULT_TEXT_STYLE,
   type AspectRatio,
   type AudioEffectPreset,
@@ -33,6 +36,7 @@ import {
   type KeyframeProperty,
   type MaskShape,
   type Project,
+  type StabilizeLevel,
   type UiPreferences,
 } from '../../types/editor'
 
@@ -57,6 +61,10 @@ interface InspectorPanelProps {
   onClearMotionTrack?: (clipId: string) => void
   onAnalyzeClipBeats?: (clip: Clip) => void
   onSpeakTextClip?: (clip: Clip) => void
+  compareRetouchOriginal?: boolean
+  onToggleCompareRetouch?: (val: boolean) => void
+  onToggleStabilize?: (clip: Clip, enabled: boolean, level?: StabilizeLevel) => void
+  onApplyBeautyToAllClips?: (sourceClip: Clip) => void
 }
 
 const SliderRow: React.FC<{
@@ -188,6 +196,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   embedded = false,
   activeGroup: controlledGroup,
   onChangeActiveGroup,
+  onBeginUndoStep,
   onUpdateClip,
   onUpdateProject,
   onToggleKeyframe,
@@ -196,8 +205,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onClearMotionTrack,
   onAnalyzeClipBeats,
   onSpeakTextClip,
+  compareRetouchOriginal,
+  onToggleCompareRetouch,
+  onToggleStabilize,
+  onApplyBeautyToAllClips,
 }) => {
   const isLegacy = uiPrefs?.uiMode === 'legacy'
+  const [internalCompareBefore, setInternalCompareBefore] = useState(false)
+  const compareBefore = compareRetouchOriginal ?? internalCompareBefore
+  const handleToggleCompare = (val: boolean) => {
+    setInternalCompareBefore(val)
+    onToggleCompareRetouch?.(val)
+  }
 
   const [legacyTab, setLegacyTab] = useState<LegacyInspectorTab>(() => (clip ? getDefaultLegacyTabForKind(clip.kind) : 'video'))
   const [internalGroup, setInternalGroup] = useState<CapCutPropertyGroup | null>(null)
@@ -340,6 +359,79 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                       ))}
                     </select>
                   </div>
+                </div>
+              )}
+              {videoSub === 'cutout' && (
+                <div className="space-y-3">
+                  <label className="cursor-pointer flex items-center justify-between p-2 rounded bg-[#222227] border border-white/[0.08] text-xs">
+                    <span>Smart Cutout (Local)</span>
+                    <input
+                      type="checkbox"
+                      checked={clip.smartCutout}
+                      onChange={(e) => onUpdateClip(clip.id, { smartCutout: e.target.checked })}
+                      className="accent-[#00E5FF]"
+                    />
+                  </label>
+                  <label className="cursor-pointer flex items-center justify-between p-2 rounded bg-[#222227] border border-white/[0.08] text-xs">
+                    <span>Chroma Key</span>
+                    <input
+                      type="checkbox"
+                      checked={clip.chromaKey.enabled}
+                      onChange={(e) => onUpdateClip(clip.id, { chromaKey: { ...clip.chromaKey, enabled: e.target.checked } })}
+                      className="accent-[#00E5FF]"
+                    />
+                  </label>
+                  {clip.chromaKey.enabled && (
+                    <div className="space-y-2">
+                      <SliderRow label="Similarity" value={clip.chromaKey.similarity} min={5} max={100} onChange={(similarity) => onUpdateClip(clip.id, { chromaKey: { ...clip.chromaKey, similarity } })} />
+                      <SliderRow label="Smoothness" value={clip.chromaKey.smoothness} min={0} max={100} onChange={(smoothness) => onUpdateClip(clip.id, { chromaKey: { ...clip.chromaKey, smoothness } })} />
+                    </div>
+                  )}
+                </div>
+              )}
+              {videoSub === 'enhance' && (
+                <div className="space-y-3">
+                  {clip.kind === 'video' && (
+                    <div className="p-2 rounded bg-[#222227] border border-white/[0.08] space-y-2">
+                      <label className="cursor-pointer flex items-center justify-between text-xs">
+                        <span>Stabilize Video</span>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(clip.stabilizeConfig?.enabled ?? clip.stabilize)}
+                          onChange={(e) => {
+                            if (onToggleStabilize) onToggleStabilize(clip, e.target.checked)
+                            else onUpdateClip(clip.id, { stabilize: e.target.checked, stabilizeConfig: { ...(clip.stabilizeConfig || DEFAULT_STABILIZE_CONFIG), enabled: e.target.checked } })
+                          }}
+                          className="accent-[#00E5FF]"
+                        />
+                      </label>
+                    </div>
+                  )}
+                  <SliderRow
+                    label="Beauty Smooth"
+                    value={clip.retouch?.smooth ?? clip.beautySmooth}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(smooth) =>
+                      onUpdateClip(clip.id, {
+                        beautySmooth: smooth,
+                        retouch: { ...clip.retouch, smooth },
+                      })
+                    }
+                  />
+                  <SliderRow
+                    label="Skin Brighten"
+                    value={clip.retouch?.brighten ?? 0}
+                    min={0}
+                    max={100}
+                    unit="%"
+                    onChange={(brighten) =>
+                      onUpdateClip(clip.id, {
+                        retouch: { ...clip.retouch, brighten },
+                      })
+                    }
+                  />
                 </div>
               )}
               {videoSub === 'mask' && (
@@ -561,6 +653,118 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Ổn định (Stabilize - chỉ dành cho video theo chuẩn CapCut Cơ bản) */}
+              {clip.kind === 'video' && (
+                <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--cc-border)' }}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[11px] font-bold">Ổn định</div>
+                      <div className="text-[10px] opacity-65">Chống rung video & tự bù viền đen</div>
+                    </div>
+                    <label className="cursor-pointer flex items-center gap-1.5 text-[11px]">
+                      <input
+                        type="checkbox"
+                        aria-label="Bật ổn định video"
+                        checked={Boolean(clip.stabilizeConfig?.enabled ?? clip.stabilize)}
+                        onChange={(e) => {
+                          onBeginUndoStep?.()
+                          const enabled = e.target.checked
+                          if (onToggleStabilize) {
+                            onToggleStabilize(clip, enabled, clip.stabilizeConfig?.level || 'recommended')
+                          } else {
+                            onUpdateClip(clip.id, {
+                              stabilize: enabled,
+                              stabilizeConfig: {
+                                ...(clip.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
+                                enabled,
+                                status: enabled ? 'ready' : 'idle',
+                                progress: enabled ? 100 : 0,
+                                cropScale: enabled ? 1.08 : 1,
+                              },
+                            })
+                          }
+                        }}
+                        className="accent-[#00C4CC]"
+                      />
+                    </label>
+                  </div>
+
+                  {(clip.stabilizeConfig?.enabled ?? clip.stabilize) && (
+                    <div className="space-y-2 p-2 rounded-lg border" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
+                      <div className="text-[10px] font-semibold opacity-75">Cấp độ ổn định</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {STABILIZE_LEVELS.map((lvl) => {
+                          const currentLevel = clip.stabilizeConfig?.level || 'recommended'
+                          const active = currentLevel === lvl.id
+                          return (
+                            <button
+                              key={lvl.id}
+                              type="button"
+                              title={lvl.desc}
+                              onClick={() => {
+                                onBeginUndoStep?.()
+                                if (onToggleStabilize) {
+                                  onToggleStabilize(clip, true, lvl.id)
+                                } else {
+                                  onUpdateClip(clip.id, {
+                                    stabilize: true,
+                                    stabilizeConfig: {
+                                      ...(clip.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
+                                      enabled: true,
+                                      level: lvl.id,
+                                      status: 'ready',
+                                      progress: 100,
+                                      cropScale: lvl.id === 'minimal' ? 1.04 : lvl.id === 'most_stable' ? 1.15 : 1.08,
+                                    },
+                                  })
+                                }
+                              }}
+                              style={{
+                                borderColor: active ? 'var(--cc-accent)' : 'var(--cc-border)',
+                                backgroundColor: active ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface)',
+                              }}
+                              className="cursor-pointer py-1.5 px-1 rounded-md border text-[10px] font-semibold truncate"
+                            >
+                              {lvl.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      {clip.stabilizeConfig?.status === 'analyzing' && (
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[10px] opacity-80">
+                            <span>Đang phân tích chuyển động...</span>
+                            <span className="font-mono">{clip.stabilizeConfig.progress}%</span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-[#00C4CC] transition-all duration-150"
+                              style={{ width: `${clip.stabilizeConfig.progress}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {clip.stabilizeConfig?.status === 'ready' && (
+                        <div className="flex items-center justify-between text-[10px] text-[#00A8B0]">
+                          <span>Đã ổn định (100%)</span>
+                          <span className="font-mono">
+                            Cắt khung: {Math.round((clip.stabilizeConfig.cropScale || 1.08) * 100)}%
+                          </span>
+                        </div>
+                      )}
+
+                      {clip.stabilizeConfig?.status === 'error' && (
+                        <div className="text-[10px] text-rose-500">
+                          {clip.stabilizeConfig.errorMessage || 'Không phân tích được video để chống rung'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
 
@@ -777,18 +981,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     if (gid === 'smart') {
       return (
         <div className="space-y-3">
-          {/* Làm đẹp */}
-          <div className="p-2.5 rounded-xl border space-y-2" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold">Làm đẹp</span>
-              {clip.beautySmooth > 0 && (
-                <button type="button" onClick={() => onUpdateClip(clip.id, { beautySmooth: 0 })} className="cursor-pointer text-[10px] text-[#00A8B0] hover:underline">
-                  Hủy
-                </button>
-              )}
-            </div>
-            <SliderRow label="Mịn da / Làm đẹp" value={clip.beautySmooth} min={0} max={100} unit="%" onChange={(beautySmooth) => onUpdateClip(clip.id, { beautySmooth })} />
-          </div>
+          {/* Làm đẹp / Retouch đầy đủ 4 tab (Khuôn mặt, Trang điểm, Định hình, Cơ thể) - chỉ cho video & image */}
+          {(clip.kind === 'video' || clip.kind === 'image') && (
+            <RetouchPanel
+              clip={clip}
+              compareBefore={compareBefore}
+              onToggleCompareBefore={handleToggleCompare}
+              onBeginUndoStep={onBeginUndoStep}
+              onUpdateClip={onUpdateClip}
+              onApplyBeautyToAllClips={onApplyBeautyToAllClips}
+            />
+          )}
 
           {/* Xóa nền: Tách chủ thể vs Lọc phông màu */}
           <div className="p-2.5 rounded-xl border space-y-2.5" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface-muted)' }}>

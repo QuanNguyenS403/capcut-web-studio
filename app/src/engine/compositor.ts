@@ -10,6 +10,14 @@ import {
   type Track,
 } from '../types/editor'
 import { getFilterCss } from './catalog'
+import { getCanonicalMediaKey } from './db'
+import { getBeautySignature, hasAnyBeautyEffect } from './retouchCatalog'
+import { processBeautyImageData } from './retouchEngine'
+import {
+  evaluateStabilizeTrajectoryAt,
+  getCachedStabilizeTrajectory,
+  prewarmStabilizeForProject,
+} from './stabilizer'
 
 export interface MediaElementCache {
   videos: Map<string, HTMLVideoElement>
@@ -680,13 +688,25 @@ function drawTextClip(ctx: CanvasRenderingContext2D, clip: Clip) {
   })
 }
 
-// Reusable offscreen buffer for chroma-key, smart-cutout & adjustment-layer compositing
+// Reusable offscreen buffer for chroma-key, smart-cutout, beauty & adjustment-layer compositing
 let offCanvas: HTMLCanvasElement | null = null
 function getOffscreen(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   if (!offCanvas) offCanvas = document.createElement('canvas')
   if (offCanvas.width !== w) offCanvas.width = w
   if (offCanvas.height !== h) offCanvas.height = h
   return [offCanvas, offCanvas.getContext('2d', { willReadFrequently: true })!]
+}
+
+const processedImageCache = new Map<string, HTMLCanvasElement>()
+const MAX_PROCESSED_IMAGE_CACHE = 24
+
+export function clearProcessedImageCache(): void {
+  processedImageCache.clear()
+}
+
+export interface RenderFrameOptions {
+  compareBeforeClipId?: string | null
+  isExport?: boolean
 }
 
 function drawAdjustOverlays(ctx: CanvasRenderingContext2D, adj: ColorAdjustment, width: number, height: number, time: number) {
@@ -721,7 +741,8 @@ function renderVisualClip(
   selectedClipId: string | null | undefined,
   activeEffectOverlays: string[],
   globalExtraFilter: string,
-  junctionOverride?: JunctionTransitionOverride
+  junctionOverride?: JunctionTransitionOverride,
+  renderOptions?: RenderFrameOptions
 ) {
   const { width, height } = project
   const localTime = Math.max(0, time - clip.start)
@@ -759,14 +780,14 @@ function renderVisualClip(
   const combinedFilter = [filterStr !== 'none' ? filterStr : '', globalExtraFilter.trim(), ...extraCss].filter(Boolean).join(' ')
   if (combinedFilter) ctx.filter = combinedFilter
 
-  if (clip.compoundChildren && clip.compoundChildren.length > 0) {
+      if (clip.compoundChildren && clip.compoundChildren.length > 0) {
     const childTime = localTime + (clip.sourceStart || 0)
     ctx.save()
     ctx.translate(-width / 2, -height / 2)
     for (const child of clip.compoundChildren) {
       if (child.kind === 'audio' || child.kind === 'adjustment') continue
       if (childTime >= child.start && childTime <= child.start + child.duration) {
-        renderVisualClip(ctx, child, project, childTime, cache, null, activeEffectOverlays, '')
+        renderVisualClip(ctx, child, project, childTime, cache, null, activeEffectOverlays, '', undefined, renderOptions)
       }
     }
     ctx.restore()
@@ -842,38 +863,96 @@ function renderVisualClip(
       const sw = Math.max(1, srcW * (1 - (clip.cropLeft + clip.cropRight) / 100))
       const sh = Math.max(1, srcH * (1 - (clip.cropTop + clip.cropBottom) / 100))
 
-      if (clip.chromaKey.enabled || clip.smartCutout) {
-        const kw = Math.min(640, Math.max(16, Math.round(drawW)))
-        const kh = Math.min(640, Math.max(16, Math.round(drawH)))
-        const [off, octx] = getOffscreen(kw, kh)
-        octx.clearRect(0, 0, kw, kh)
-        octx.drawImage(el, sx, sy, sw, sh, 0, 0, kw, kh)
-        const imgData = octx.getImageData(0, 0, kw, kh)
-        if (clip.chromaKey.enabled) {
-          applyChromaKeyToImageData(
-            imgData,
-            clip.chromaKey.color,
-            clip.chromaKey.similarity,
-            clip.chromaKey.smoothness,
-            clip.chromaKey.spill
-          )
+      const stabEnabled = clip.kind === 'video' && Boolean(clip.stabilizeConfig?.enabled || clip.stabilize)
+      const stabTraj = stabEnabled ? getCachedStabilizeTrajectory(clip) : null
+      const stabXform = stabEnabled
+        ? stabTraj
+          ? evaluateStabilizeTrajectoryAt(stabTraj, computeSourceTime(clip, localTime))
+          : { dx: 0, dy: 0, da: 0, ds: clip.stabilizeConfig?.cropScale || 1 }
+        : null
+
+      ctx.save()
+      if (stabXform) {
+        ctx.beginPath()
+        ctx.rect(-drawW / 2, -drawH / 2, drawW, drawH)
+        ctx.clip()
+        ctx.translate(stabXform.dx * drawW, stabXform.dy * drawH)
+        ctx.rotate(stabXform.da)
+        ctx.scale(stabXform.ds, stabXform.ds)
+      }
+
+      const compareOriginal = Boolean(renderOptions?.compareBeforeClipId && renderOptions.compareBeforeClipId === clip.id)
+      const applyBeauty = !compareOriginal && hasAnyBeautyEffect(clip)
+      const needsPixelPipeline = applyBeauty || clip.chromaKey.enabled || clip.smartCutout
+
+      if (needsPixelPipeline) {
+        const maxDim = renderOptions?.isExport ? 720 : 540
+        const aspectRatio = drawW / Math.max(1, drawH)
+        let kw = Math.max(16, Math.round(drawW))
+        let kh = Math.max(16, Math.round(drawH))
+        if (kw > maxDim || kh > maxDim) {
+          if (kw >= kh) {
+            kw = maxDim
+            kh = Math.max(16, Math.round(maxDim / Math.max(0.1, aspectRatio)))
+          } else {
+            kh = maxDim
+            kw = Math.max(16, Math.round(maxDim * aspectRatio))
+          }
         }
-        if (clip.smartCutout) {
-          applySmartCutoutToImageData(imgData, kw, kh)
+
+        const staticCacheKey =
+          clip.kind === 'image'
+            ? `${getCanonicalMediaKey(clip)}::${kw}x${kh}::${sx.toFixed(1)},${sy.toFixed(1)},${sw.toFixed(1)},${sh.toFixed(1)}::${
+                clip.chromaKey.enabled ? `${clip.chromaKey.color}_${clip.chromaKey.similarity}_${clip.chromaKey.smoothness}_${clip.chromaKey.spill}` : ''
+              }::${clip.smartCutout ? 1 : 0}::${applyBeauty ? getBeautySignature(clip) : 'orig'}`
+            : null
+
+        const cachedCanvas = staticCacheKey ? processedImageCache.get(staticCacheKey) : undefined
+        if (cachedCanvas) {
+          ctx.drawImage(cachedCanvas, -drawW / 2, -drawH / 2, drawW, drawH)
+        } else {
+          const [off, octx] = getOffscreen(kw, kh)
+          octx.clearRect(0, 0, kw, kh)
+          octx.drawImage(el, sx, sy, sw, sh, 0, 0, kw, kh)
+          const imgData = octx.getImageData(0, 0, kw, kh)
+
+          if (applyBeauty) {
+            const frameBucket = clip.kind === 'video' ? Math.floor(computeSourceTime(clip, localTime) * 10) : 0
+            processBeautyImageData(imgData, kw, kh, clip, frameBucket)
+          }
+          if (clip.chromaKey.enabled) {
+            applyChromaKeyToImageData(
+              imgData,
+              clip.chromaKey.color,
+              clip.chromaKey.similarity,
+              clip.chromaKey.smoothness,
+              clip.chromaKey.spill
+            )
+          }
+          if (clip.smartCutout) {
+            applySmartCutoutToImageData(imgData, kw, kh)
+          }
+          octx.putImageData(imgData, 0, 0)
+
+          if (staticCacheKey && typeof document !== 'undefined') {
+            if (processedImageCache.size >= MAX_PROCESSED_IMAGE_CACHE) {
+              const oldest = processedImageCache.keys().next().value
+              if (oldest) processedImageCache.delete(oldest)
+            }
+            const snapCanvas = document.createElement('canvas')
+            snapCanvas.width = kw
+            snapCanvas.height = kh
+            snapCanvas.getContext('2d')?.drawImage(off, 0, 0)
+            processedImageCache.set(staticCacheKey, snapCanvas)
+          }
+
+          ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH)
         }
-        octx.putImageData(imgData, 0, 0)
-        ctx.drawImage(off, -drawW / 2, -drawH / 2, drawW, drawH)
       } else {
         ctx.drawImage(el, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
       }
 
-      if (clip.beautySmooth > 0) {
-        ctx.save()
-        ctx.globalAlpha *= (clip.beautySmooth / 100) * 0.32
-        ctx.filter = 'blur(6px) brightness(1.08)'
-        ctx.drawImage(el, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
-        ctx.restore()
-      }
+      ctx.restore()
     }
   }
 
@@ -973,7 +1052,8 @@ export function renderProjectFrame(
   time: number,
   cache: MediaElementCache,
   selectedClipId?: string | null,
-  snapGuides?: { xCenter?: boolean; yCenter?: boolean }
+  snapGuides?: { xCenter?: boolean; yCenter?: boolean },
+  renderOptions?: RenderFrameOptions
 ) {
   const { width, height } = project
   ctx.save()
@@ -1107,8 +1187,8 @@ export function renderProjectFrame(
           leftOverride = { alphaMul: 1 - p, dx: 0, scaleMul: 1 + p * 0.45, flash: 0 }
           rightOverride = { alphaMul: p, dx: 0, scaleMul: 1.45 - p * 0.45, flash: 0 }
         }
-        renderVisualClip(ctx, leftClip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal, leftOverride)
-        renderVisualClip(ctx, rightClip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal, rightOverride)
+        renderVisualClip(ctx, leftClip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal, leftOverride, renderOptions)
+        renderVisualClip(ctx, rightClip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal, rightOverride, renderOptions)
         renderedClipIds.add(leftClip.id)
         renderedClipIds.add(rightClip.id)
       }
@@ -1118,7 +1198,7 @@ export function renderProjectFrame(
       if (renderedClipIds.has(clip.id)) continue
       if (!clipContainsTime(clip.start, clip.duration, time)) continue
       if (clip.kind === 'adjustment') continue
-      renderVisualClip(ctx, clip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal)
+      renderVisualClip(ctx, clip, project, time, cache, selectedClipId, activeEffectOverlays, combinedGlobal, undefined, renderOptions)
     }
   }
 
@@ -1144,4 +1224,34 @@ export function renderProjectFrame(
   }
 
   ctx.restore()
+}
+
+export async function prewarmVisualProcessors(
+  project: Project,
+  cache: MediaElementCache
+): Promise<void> {
+  await prewarmStabilizeForProject(project, cache)
+  if (typeof document !== 'undefined') {
+    try {
+      const tmp = document.createElement('canvas')
+      tmp.width = Math.max(16, project.width)
+      tmp.height = Math.max(16, project.height)
+      const ctx = tmp.getContext('2d')
+      if (ctx) {
+        for (const tr of project.tracks) {
+          if (tr.hidden || tr.type === 'audio') continue
+          for (const clip of tr.clips) {
+            if (clip.kind === 'image' && clip.src && hasAnyBeautyEffect(clip)) {
+              const img = cache.images.get(clip.src)
+              if (img && img.complete && img.naturalWidth > 0) {
+                renderVisualClip(ctx, clip, project, clip.start, cache, null, [], '', undefined, { isExport: true })
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore in mock/headless test environments
+    }
+  }
 }

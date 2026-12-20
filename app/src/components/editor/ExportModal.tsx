@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Crown, Download, Film, Loader2, RefreshCw, X } from 'lucide-react'
 import { renderTimelineAudioWav } from '../../engine/audioEngine'
-import { computeSourceTime, renderProjectFrame, type MediaElementCache } from '../../engine/compositor'
+import { computeSourceTime, prewarmVisualProcessors, renderProjectFrame, type MediaElementCache } from '../../engine/compositor'
 import { apiFetch, resolveFastMediaSrc, xhrPostBinary } from '../../engine/db'
 import type { Project, UiPreferences } from '../../types/editor'
 
@@ -234,6 +234,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
       }
 
+      setStageLabel(isLegacy ? 'Preparing stabilization & retouch...' : 'Đang chuẩn bị chống rung & làm đẹp...')
+      await prewarmVisualProcessors(exportProj, mediaCache)
+      if (cancelRef.current) throw new Error('CANCELLED')
+
       setStageLabel(isLegacy ? 'Rendering video frames...' : 'Đang dựng khung hình...')
       const off = document.createElement('canvas')
       off.width = width
@@ -289,7 +293,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         if (seekTasks.length > 0) await Promise.all(seekTasks)
 
-        renderProjectFrame(ctx, exportProj, t, mediaCache, null)
+        renderProjectFrame(ctx, exportProj, t, mediaCache, null, undefined, { isExport: true })
         setProgress(Math.min(85, 12 + Math.round((f / totalFrames) * 73)))
 
         const targetWall = startWall + (f + 1) * stepMs
