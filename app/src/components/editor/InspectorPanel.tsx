@@ -668,11 +668,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                         aria-label="Bật ổn định video"
                         checked={Boolean(clip.stabilizeConfig?.enabled ?? clip.stabilize)}
                         onChange={(e) => {
-                          onBeginUndoStep?.()
                           const enabled = e.target.checked
                           if (onToggleStabilize) {
                             onToggleStabilize(clip, enabled, clip.stabilizeConfig?.level || 'recommended')
                           } else {
+                            onBeginUndoStep?.()
                             onUpdateClip(clip.id, {
                               stabilize: enabled,
                               stabilizeConfig: {
@@ -703,10 +703,10 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                               type="button"
                               title={lvl.desc}
                               onClick={() => {
-                                onBeginUndoStep?.()
                                 if (onToggleStabilize) {
                                   onToggleStabilize(clip, true, lvl.id)
                                 } else {
+                                  onBeginUndoStep?.()
                                   onUpdateClip(clip.id, {
                                     stabilize: true,
                                     stabilizeConfig: {

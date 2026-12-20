@@ -820,6 +820,13 @@ export function migrateProjectToV2(raw: unknown): {
         start,
         duration,
       })
+      if (base.stabilizeConfig.status === 'analyzing') {
+        base.stabilizeConfig = {
+          ...base.stabilizeConfig,
+          status: base.stabilizeConfig.enabled ? 'ready' : 'idle',
+          progress: base.stabilizeConfig.enabled ? 100 : 0,
+        }
+      }
       if (c.transitionIn) {
         warnings.push(`Giữ chuyển tiếp đầu clip tương thích cho "${base.name}"`)
       }

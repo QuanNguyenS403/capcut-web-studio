@@ -76,7 +76,7 @@ import {
   createTestFixtureF3,
 } from './engine/testFixtures'
 import { trackClipMotion } from './engine/tracker'
-import { analyzeClipStabilize } from './engine/stabilizer'
+import { analyzeClipStabilize, getStabilizeCacheKey, hydrateStabilizeCacheForProject } from './engine/stabilizer'
 import {
   ASPECT_RATIOS,
   createDefaultClip,
@@ -278,6 +278,24 @@ export function App() {
       mounted = false
     }
   }, [])
+
+  // Hydrate persisted stabilize trajectories from IndexedDB into memory cache on project load/switch
+  useEffect(() => {
+    let cancelled = false
+    void hydrateStabilizeCacheForProject(project).then((hydrated) => {
+      if (cancelled || !hydrated) return
+      const canvas = canvasRef.current
+      const ctx = canvas?.getContext('2d')
+      if (ctx) {
+        renderProjectFrame(ctx, project, currentTime, mediaCacheRef.current, selectedClipId, undefined, {
+          compareBeforeClipId: compareRetouchOriginal ? selectedClipId : null,
+        })
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [project.id])
 
   // Probe media availability to detect broken/missing links (T22)
   useEffect(() => {
@@ -1683,6 +1701,7 @@ export function App() {
         return
       }
 
+      const targetKey = getStabilizeCacheKey(clip, level)
       commitProject((prev) =>
         updateClipInProject(prev, clip.id, (c) => ({
           ...c,
@@ -1693,6 +1712,7 @@ export function App() {
             level,
             progress: 5,
             status: 'analyzing',
+            cacheKey: targetKey,
           },
         }))
       )
@@ -1704,35 +1724,42 @@ export function App() {
           if (pct - lastPct < 10 && pct < 100) return
           lastPct = pct
           setProject((prev) =>
-            updateClipInProject(prev, clip.id, (c) => ({
-              ...c,
-              stabilize: true,
-              stabilizeConfig: {
-                ...(c.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
-                enabled: true,
-                level,
-                progress: pct,
-                status: pct >= 100 ? 'ready' : 'analyzing',
-              },
-            }))
+            updateClipInProject(prev, clip.id, (c) => {
+              if (!c.stabilizeConfig?.enabled || c.stabilizeConfig.level !== level) return c
+              return {
+                ...c,
+                stabilize: true,
+                stabilizeConfig: {
+                  ...c.stabilizeConfig,
+                  enabled: true,
+                  level,
+                  progress: pct,
+                  status: pct >= 100 ? 'ready' : 'analyzing',
+                  cacheKey: targetKey,
+                },
+              }
+            })
           )
         })
         if (stabilizeReqRef.current[clip.id] !== reqToken) return
         setProject((prev) =>
-          updateClipInProject(prev, clip.id, (c) => ({
-            ...c,
-            stabilize: true,
-            stabilizeConfig: {
-              ...(c.stabilizeConfig || DEFAULT_STABILIZE_CONFIG),
-              enabled: true,
-              level,
-              progress: 100,
-              status: 'ready',
-              cropScale: traj.cropScale,
-              cacheKey: traj.key,
-              errorMessage: undefined,
-            },
-          }))
+          updateClipInProject(prev, clip.id, (c) => {
+            if (!c.stabilizeConfig?.enabled || c.stabilizeConfig.level !== level) return c
+            return {
+              ...c,
+              stabilize: true,
+              stabilizeConfig: {
+                ...c.stabilizeConfig,
+                enabled: true,
+                level,
+                progress: 100,
+                status: 'ready',
+                cropScale: traj.cropScale,
+                cacheKey: traj.key,
+                errorMessage: undefined,
+              },
+            }
+          })
         )
         toast.success(`Đã ổn định video (${Math.round(traj.cropScale * 100)}% khung bù viền)`)
       } catch (err) {
@@ -2070,6 +2097,7 @@ export function App() {
             onUpdateClip={handleUpdateClip}
             onSelectClip={selectSingleClip}
             onMediaMetadataResolved={handleMediaMetadataResolved}
+            compareBeforeClipId={compareRetouchOriginal ? selectedClip?.id : null}
           />
           {!isMobile && (
             <InspectorPanel

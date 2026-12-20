@@ -227,6 +227,8 @@ export function detectFacesInImageData(
 
   if (cacheKey && landmarkLruCache.has(cacheKey)) {
     const cached = landmarkLruCache.get(cacheKey)!
+    landmarkLruCache.delete(cacheKey)
+    landmarkLruCache.set(cacheKey, cached)
     return { faces: cached.faces, skinMask, skinRatio: cached.skinRatio }
   }
 
@@ -338,8 +340,18 @@ export function detectFacesInImageData(
   return { faces, skinMask, skinRatio }
 }
 
-export function getLandmarkCacheKey(clip: Pick<Clip, 'mediaId' | 'src'>, frameBucket: number, kw: number, kh: number): string {
-  return `${getCanonicalMediaKey(clip)}::b${frameBucket}::${kw}x${kh}`
+export function getLandmarkCacheKey(
+  clip: Pick<Clip, 'mediaId' | 'src'> & Partial<Pick<Clip, 'cropLeft' | 'cropRight' | 'cropTop' | 'cropBottom'>>,
+  frameBucket: number,
+  kw: number,
+  kh: number
+): string {
+  const cL = Math.round(clip.cropLeft || 0)
+  const cR = Math.round(clip.cropRight || 0)
+  const cT = Math.round(clip.cropTop || 0)
+  const cB = Math.round(clip.cropBottom || 0)
+  const cropSig = cL || cR || cT || cB ? `::c${cL}_${cR}_${cT}_${cB}` : ''
+  return `${getCanonicalMediaKey(clip)}::b${frameBucket}::${kw}x${kh}${cropSig}`
 }
 
 function resolveEffectiveMakeup(makeup: MakeupConfig): MakeupConfig {
@@ -387,51 +399,86 @@ function buildSeparableBlur(data: Uint8ClampedArray, kw: number, kh: number, rad
   const horiz = new Float32Array(len)
   const out = new Uint8ClampedArray(len)
   const r = Math.max(1, Math.min(6, Math.round(radius)))
+  if (kw === 0 || kh === 0) return out
 
+  // O(1) sliding window horizontal pass
   for (let y = 0; y < kh; y++) {
     const row = y * kw
+    let sr = 0
+    let sg = 0
+    let sb = 0
+    let cnt = 0
+    const initHi = Math.min(kw - 1, r)
+    for (let kx = 0; kx <= initHi; kx++) {
+      const p = (row + kx) * 4
+      sr += data[p]
+      sg += data[p + 1]
+      sb += data[p + 2]
+      cnt++
+    }
     for (let x = 0; x < kw; x++) {
-      let sr = 0
-      let sg = 0
-      let sb = 0
-      let cnt = 0
-      const x0 = Math.max(0, x - r)
-      const x1 = Math.min(kw - 1, x + r)
-      for (let kx = x0; kx <= x1; kx++) {
-        const p = (row + kx) * 4
-        sr += data[p]
-        sg += data[p + 1]
-        sb += data[p + 2]
-        cnt++
-      }
       const p = (row + x) * 4
       horiz[p] = sr / cnt
       horiz[p + 1] = sg / cnt
       horiz[p + 2] = sb / cnt
       horiz[p + 3] = data[p + 3]
+
+      const addX = x + r + 1
+      if (addX < kw) {
+        const ap = (row + addX) * 4
+        sr += data[ap]
+        sg += data[ap + 1]
+        sb += data[ap + 2]
+        cnt++
+      }
+      const remX = x - r
+      if (remX >= 0) {
+        const rp = (row + remX) * 4
+        sr -= data[rp]
+        sg -= data[rp + 1]
+        sb -= data[rp + 2]
+        cnt--
+      }
     }
   }
 
+  // O(1) sliding window vertical pass
   for (let x = 0; x < kw; x++) {
+    let sr = 0
+    let sg = 0
+    let sb = 0
+    let cnt = 0
+    const initHi = Math.min(kh - 1, r)
+    for (let ky = 0; ky <= initHi; ky++) {
+      const p = (ky * kw + x) * 4
+      sr += horiz[p]
+      sg += horiz[p + 1]
+      sb += horiz[p + 2]
+      cnt++
+    }
     for (let y = 0; y < kh; y++) {
-      let sr = 0
-      let sg = 0
-      let sb = 0
-      let cnt = 0
-      const y0 = Math.max(0, y - r)
-      const y1 = Math.min(kh - 1, y + r)
-      for (let ky = y0; ky <= y1; ky++) {
-        const p = (ky * kw + x) * 4
-        sr += horiz[p]
-        sg += horiz[p + 1]
-        sb += horiz[p + 2]
+      const p = (y * kw + x) * 4
+      out[p] = clamp(Math.round(sr / cnt), 0, 255)
+      out[p + 1] = clamp(Math.round(sg / cnt), 0, 255)
+      out[p + 2] = clamp(Math.round(sb / cnt), 0, 255)
+      out[p + 3] = data[p + 3]
+
+      const addY = y + r + 1
+      if (addY < kh) {
+        const ap = (addY * kw + x) * 4
+        sr += horiz[ap]
+        sg += horiz[ap + 1]
+        sb += horiz[ap + 2]
         cnt++
       }
-      const p = (y * kw + x) * 4
-      out[p] = Math.round(sr / cnt)
-      out[p + 1] = Math.round(sg / cnt)
-      out[p + 2] = Math.round(sb / cnt)
-      out[p + 3] = data[p + 3]
+      const remY = y - r
+      if (remY >= 0) {
+        const rp = (remY * kw + x) * 4
+        sr -= horiz[rp]
+        sg -= horiz[rp + 1]
+        sb -= horiz[rp + 2]
+        cnt--
+      }
     }
   }
 
@@ -543,10 +590,10 @@ export function applyRetouchAndMakeupToImageData(
     const autoBoost = (retouch?.auto || 0) / 100
     const effSmooth = clamp(Math.max(clip.beautySmooth || 0, retouch?.smooth || 0) + autoBoost * 42, 0, 100) / 100
     const effBrighten = clamp((retouch?.brighten || 0) + autoBoost * 28, 0, 100) / 100
-    const effClear = (retouch?.clear || 0) / 100
+    const effClear = clamp((retouch?.clear || 0) + autoBoost * 18, 0, 100) / 100
     const effWrinkles = (retouch?.wrinkles || 0) / 100
     const effDarkCircles = clamp((retouch?.darkCircles || 0) + autoBoost * 24, 0, 100) / 100
-    const effSmileLines = (retouch?.smileLines || 0) / 100
+    const effSmileLines = clamp((retouch?.smileLines || 0) + autoBoost * 15, 0, 100) / 100
     const effWhiteTeeth = (retouch?.whiteTeeth || 0) / 100
     const effBrightenEyes = clamp((retouch?.brightenEyes || 0) + autoBoost * 22, 0, 100) / 100
     const bodySmooth = (body?.smooth || 0) / 100
@@ -767,16 +814,23 @@ export function applyRetouchAndMakeupToImageData(
       const bw = f.box.w
       const bh = f.box.h
 
-      // 1. Contour (jawline, cheekbone hollows, nose bridge sides)
+      // 1. Contour (natural-contour / vline / nose-bridge / sculpt-pro)
       if (mk.contour.presetId !== 'none' && mk.contour.intensity > 0) {
-        const a = (mk.contour.intensity / 100) * 0.26
+        const preset = mk.contour.presetId
+        const a = (mk.contour.intensity / 100) * (preset === 'sculpt-pro' ? 0.34 : 0.26)
         const cRgb = hexToRgbTuple(mk.contour.color || '#7a5442')
-        blendSoftEllipse(data, kw, kh, f.leftCheek.x - bw * 0.04, f.leftCheek.y + bh * 0.06, bw * 0.08, bh * 0.16, cRgb, a, 'multiply', -0.45)
-        blendSoftEllipse(data, kw, kh, f.rightCheek.x + bw * 0.04, f.rightCheek.y + bh * 0.06, bw * 0.08, bh * 0.16, cRgb, a, 'multiply', 0.45)
-        blendSoftEllipse(data, kw, kh, f.leftJaw.x, f.leftJaw.y, bw * 0.08, bh * 0.12, cRgb, a * 0.85, 'multiply', -0.5)
-        blendSoftEllipse(data, kw, kh, f.rightJaw.x, f.rightJaw.y, bw * 0.08, bh * 0.12, cRgb, a * 0.85, 'multiply', 0.5)
-        blendSoftEllipse(data, kw, kh, f.noseBridge.x - bw * 0.045, f.noseBridge.y, bw * 0.025, bh * 0.12, cRgb, a * 0.75, 'multiply')
-        blendSoftEllipse(data, kw, kh, f.noseBridge.x + bw * 0.045, f.noseBridge.y, bw * 0.025, bh * 0.12, cRgb, a * 0.75, 'multiply')
+        if (preset !== 'nose-bridge') {
+          const cheekMul = preset === 'vline' ? 1.15 : preset === 'natural-contour' ? 0.78 : 1.0
+          blendSoftEllipse(data, kw, kh, f.leftCheek.x - bw * 0.04, f.leftCheek.y + bh * 0.06, bw * 0.08, bh * 0.16, cRgb, a * cheekMul, 'multiply', -0.45)
+          blendSoftEllipse(data, kw, kh, f.rightCheek.x + bw * 0.04, f.rightCheek.y + bh * 0.06, bw * 0.08, bh * 0.16, cRgb, a * cheekMul, 'multiply', 0.45)
+          blendSoftEllipse(data, kw, kh, f.leftJaw.x, f.leftJaw.y, bw * 0.08, bh * 0.12, cRgb, a * (preset === 'vline' ? 1.12 : 0.85), 'multiply', -0.5)
+          blendSoftEllipse(data, kw, kh, f.rightJaw.x, f.rightJaw.y, bw * 0.08, bh * 0.12, cRgb, a * (preset === 'vline' ? 1.12 : 0.85), 'multiply', 0.5)
+        }
+        if (preset !== 'vline') {
+          const noseMul = preset === 'nose-bridge' ? 1.25 : 0.75
+          blendSoftEllipse(data, kw, kh, f.noseBridge.x - bw * 0.045, f.noseBridge.y, bw * 0.025, bh * 0.12, cRgb, a * noseMul, 'multiply')
+          blendSoftEllipse(data, kw, kh, f.noseBridge.x + bw * 0.045, f.noseBridge.y, bw * 0.025, bh * 0.12, cRgb, a * noseMul, 'multiply')
+        }
       }
 
       // 2. Highlight (nose bridge, cheekbones, forehead, chin)
@@ -807,16 +861,25 @@ export function applyRetouchAndMakeupToImageData(
         }
       }
 
-      // 4. Freckles
+      // 4. Freckles (light / summer-sun / bold / fairy)
       if (mk.freckles.presetId !== 'none' && mk.freckles.intensity > 0) {
-        const a = (mk.freckles.intensity / 100) * 0.45
-        const fRgb = hexToRgbTuple(mk.freckles.color || '#8f593b')
-        const dotR = Math.max(1, bw * 0.009)
-        const offsets = [
+        const fPreset = mk.freckles.presetId
+        const a = (mk.freckles.intensity / 100) * (fPreset === 'bold' ? 0.58 : fPreset === 'light' ? 0.3 : 0.45)
+        const fRgb = hexToRgbTuple(
+          mk.freckles.color || (fPreset === 'fairy' ? '#c88c5a' : '#8f593b')
+        )
+        const dotR = Math.max(1, bw * (fPreset === 'bold' ? 0.012 : 0.009))
+        const baseOffsets = [
           [-0.24, -0.02], [-0.18, -0.05], [-0.14, 0.01], [-0.08, -0.03], [-0.03, -0.01],
           [0.03, -0.02], [0.09, -0.04], [0.15, 0.01], [0.21, -0.04], [0.26, -0.01],
           [-0.21, 0.03], [-0.11, 0.04], [0.0, 0.02], [0.12, 0.04], [0.22, 0.03],
         ]
+        const offsets =
+          fPreset === 'light'
+            ? baseOffsets.filter((_, i) => i % 2 === 0)
+            : fPreset === 'fairy'
+              ? [...baseOffsets, [-0.27, -0.06], [0.27, -0.06], [-0.15, -0.07], [0.15, -0.07]]
+              : baseOffsets
         for (const [ox, oy] of offsets) {
           blendSoftEllipse(data, kw, kh, f.center.x + ox * bw, f.noseTip.y + oy * bh, dotR, dotR, fRgb, a, 'multiply')
         }
@@ -855,66 +918,84 @@ export function applyRetouchAndMakeupToImageData(
         blendSoftEllipse(data, kw, kh, f.rightEye.x, f.rightEye.y - bh * 0.032, bw * 0.1, bh * 0.042, sRgb, a, 'multiply')
       }
 
-      // 7. Eyeliner
+      // 7. Eyeliner (natural-line / cat-eye / elongated / sharp-wing / soft-brown)
       if (mk.eyeliner.presetId !== 'none' && mk.eyeliner.intensity > 0) {
-        const a = (mk.eyeliner.intensity / 100) * 0.72
+        const elPreset = mk.eyeliner.presetId
+        const a = (mk.eyeliner.intensity / 100) * (elPreset === 'soft-brown' ? 0.56 : 0.72)
         const elRgb = hexToRgbTuple(mk.eyeliner.color || '#1c181a')
         const ew = bw * 0.095
-        const thick = Math.max(1.2, bw * 0.012)
+        const wingOut = elPreset === 'sharp-wing' ? 1.48 : elPreset === 'cat-eye' ? 1.35 : elPreset === 'elongated' ? 1.42 : 1.05
+        const wingLift = elPreset === 'sharp-wing' ? 0.042 : elPreset === 'cat-eye' ? 0.032 : elPreset === 'elongated' ? 0.012 : 0.015
+        const thick = Math.max(1.2, bw * (elPreset === 'sharp-wing' || elPreset === 'cat-eye' ? 0.015 : 0.011))
         drawSoftCurveStroke(
           data, kw, kh,
           { x: f.leftEye.x + ew * 0.85, y: f.leftEye.y },
           { x: f.leftEye.x, y: f.leftEye.y - bh * 0.035 },
-          { x: f.leftEye.x - ew * 1.15, y: f.leftEye.y - bh * 0.018 },
+          { x: f.leftEye.x - ew * wingOut, y: f.leftEye.y - bh * wingLift },
           thick, elRgb, a
         )
         drawSoftCurveStroke(
           data, kw, kh,
           { x: f.rightEye.x - ew * 0.85, y: f.rightEye.y },
           { x: f.rightEye.x, y: f.rightEye.y - bh * 0.035 },
-          { x: f.rightEye.x + ew * 1.15, y: f.rightEye.y - bh * 0.018 },
+          { x: f.rightEye.x + ew * wingOut, y: f.rightEye.y - bh * wingLift },
           thick, elRgb, a
         )
       }
 
-      // 8. Eyelashes
+      // 8. Eyelashes (natural-curl / lifted-curl / thick-glam / doll-lash / long-tail)
       if (mk.eyelashes.presetId !== 'none' && mk.eyelashes.intensity > 0) {
-        const a = (mk.eyelashes.intensity / 100) * 0.65
+        const lashPreset = mk.eyelashes.presetId
+        const a = (mk.eyelashes.intensity / 100) * (lashPreset === 'thick-glam' ? 0.82 : 0.65)
         const lashRgb: [number, number, number] = [22, 18, 20]
         const ew = bw * 0.085
+        const countHalf = lashPreset === 'thick-glam' || lashPreset === 'doll-lash' ? 3 : 2
+        const lashThick = Math.max(1, bw * (lashPreset === 'thick-glam' ? 0.0095 : 0.007))
         for (const [eye, dir] of [[f.leftEye, -1], [f.rightEye, 1]] as const) {
-          for (let k = -2; k <= 2; k++) {
-            const bx = eye.x + k * ew * 0.36
+          for (let k = -countHalf; k <= countHalf; k++) {
+            const bx = eye.x + k * ew * (0.72 / countHalf)
             const by = eye.y - bh * 0.025
+            const isOuter = k * dir > 0
+            const lenMul =
+              lashPreset === 'doll-lash' && Math.abs(k) <= 1
+                ? 1.35
+                : lashPreset === 'long-tail' && isOuter
+                  ? 1.45
+                  : lashPreset === 'lifted-curl'
+                    ? 1.2
+                    : 1.0
             drawSoftCurveStroke(
               data, kw, kh,
               { x: bx, y: by },
-              { x: bx + dir * bw * 0.012, y: by - bh * 0.025 },
-              { x: bx + dir * bw * 0.024, y: by - bh * 0.042 },
-              Math.max(1, bw * 0.007), lashRgb, a
+              { x: bx + dir * bw * 0.012 * lenMul, y: by - bh * 0.025 * lenMul },
+              { x: bx + dir * bw * 0.024 * lenMul, y: by - bh * 0.042 * lenMul },
+              lashThick, lashRgb, a
             )
           }
         }
       }
 
-      // 9. Eyebrows
+      // 9. Eyebrows (natural-brow / korean-straight / soft-arch / sharp-brow / ash-brown)
       if (mk.eyebrows.presetId !== 'none' && mk.eyebrows.intensity > 0) {
-        const a = (mk.eyebrows.intensity / 100) * 0.56
+        const ebPreset = mk.eyebrows.presetId
+        const a = (mk.eyebrows.intensity / 100) * (ebPreset === 'sharp-brow' ? 0.68 : 0.56)
         const ebRgb = hexToRgbTuple(mk.eyebrows.color || '#46352d')
         const browHalf = bw * 0.12
-        const thick = Math.max(1.5, bw * 0.018)
+        const archLift = ebPreset === 'korean-straight' ? 0.004 : ebPreset === 'sharp-brow' ? 0.028 : ebPreset === 'soft-arch' ? 0.022 : 0.016
+        const tailDrop = ebPreset === 'korean-straight' ? 0.004 : 0.016
+        const thick = Math.max(1.4, bw * (ebPreset === 'sharp-brow' ? 0.015 : 0.018))
         drawSoftCurveStroke(
           data, kw, kh,
-          { x: f.leftBrow.x + browHalf * 0.85, y: f.leftBrow.y + bh * 0.01 },
-          { x: f.leftBrow.x - browHalf * 0.1, y: f.leftBrow.y - bh * 0.018 },
-          { x: f.leftBrow.x - browHalf, y: f.leftBrow.y + bh * 0.014 },
+          { x: f.leftBrow.x + browHalf * 0.85, y: f.leftBrow.y + bh * 0.008 },
+          { x: f.leftBrow.x - browHalf * 0.1, y: f.leftBrow.y - bh * archLift },
+          { x: f.leftBrow.x - browHalf, y: f.leftBrow.y + bh * tailDrop },
           thick, ebRgb, a
         )
         drawSoftCurveStroke(
           data, kw, kh,
-          { x: f.rightBrow.x - browHalf * 0.85, y: f.rightBrow.y + bh * 0.01 },
-          { x: f.rightBrow.x + browHalf * 0.1, y: f.rightBrow.y - bh * 0.018 },
-          { x: f.rightBrow.x + browHalf, y: f.rightBrow.y + bh * 0.014 },
+          { x: f.rightBrow.x - browHalf * 0.85, y: f.rightBrow.y + bh * 0.008 },
+          { x: f.rightBrow.x + browHalf * 0.1, y: f.rightBrow.y - bh * archLift },
+          { x: f.rightBrow.x + browHalf, y: f.rightBrow.y + bh * tailDrop },
           thick, ebRgb, a
         )
       }

@@ -43,8 +43,15 @@ export function getCachedStabilizeTrajectory(
   levelOverride?: StabilizeLevel
 ): StabilizeTrajectory | null {
   const level = levelOverride || clip.stabilizeConfig?.level || 'recommended'
-  const key = clip.stabilizeConfig?.cacheKey || getStabilizeCacheKey(clip, level)
-  return memoryStabilizeCache.get(key) || memoryStabilizeCache.get(getStabilizeCacheKey(clip, level)) || null
+  const canonicalKey = getStabilizeCacheKey(clip, level)
+  const canonicalHit = memoryStabilizeCache.get(canonicalKey)
+  if (canonicalHit) return canonicalHit
+  const explicitKey = clip.stabilizeConfig?.cacheKey
+  if (explicitKey) {
+    const explicitHit = memoryStabilizeCache.get(explicitKey)
+    if (explicitHit && explicitHit.level === level) return explicitHit
+  }
+  return null
 }
 
 function median(values: number[]): number {
@@ -240,14 +247,14 @@ export function analyzeLumaFramesStabilize(
     const absA = Math.abs(corrA)
     const cosA = Math.cos(absA)
     const sinA = Math.sin(absA)
-    const rotScaleX = cosA + (1 / Math.max(0.25, aspect)) * sinA
-    const rotScaleY = cosA + aspect * sinA
-    const reqX = (1 + 2 * Math.abs(corrX)) * rotScaleX
-    const reqY = (1 + 2 * Math.abs(corrY)) * rotScaleY
+    const extentX = 1 + 2 * Math.abs(corrX)
+    const extentY = 1 + 2 * Math.abs(corrY)
+    const reqX = cosA * extentX + (1 / Math.max(0.25, aspect)) * sinA * extentY
+    const reqY = aspect * sinA * extentX + cosA * extentY
     maxReqScale = Math.max(maxReqScale, reqX, reqY)
   }
 
-  const cropScale = Number(Math.min(1.4, maxReqScale + 0.015).toFixed(3))
+  const cropScale = Number(Math.min(1.6, maxReqScale + 0.015).toFixed(3))
   const ds = new Array<number>(n).fill(cropScale)
 
   return {
@@ -311,7 +318,7 @@ async function seekDetachedVideo(video: HTMLVideoElement, targetSec: number): Pr
       resolve()
     }
     video.addEventListener('seeked', finish, { once: true })
-    setTimeout(finish, 180)
+    setTimeout(finish, 600)
     try {
       video.currentTime = clamped
     } catch {
@@ -402,8 +409,8 @@ export async function analyzeClipStabilize(
       const startSec = 0
       const endSec = Math.max(0.2, srcDur)
       const span = endSec - startSec
-      // Cap total analyzed samples at 240 so even 10-minute videos complete fast and stay compact
-      const sampleCount = Math.max(6, Math.min(240, Math.round(span * 8)))
+      // Cap total analyzed samples at 180 so even 10-minute videos complete fast and stay compact
+      const sampleCount = Math.max(8, Math.min(180, Math.round(span * 6)))
       const tw = 96
       const th = Math.max(54, Math.round((project.height / Math.max(1, project.width)) * tw))
       const canvas = document.createElement('canvas')
@@ -454,6 +461,32 @@ export async function analyzeClipStabilize(
   await saveIdbCacheEntry(traj)
   onProgress?.(100)
   return traj
+}
+
+export async function hydrateStabilizeCacheForProject(project: Project): Promise<boolean> {
+  let hydrated = false
+  const loads: Promise<void>[] = []
+  for (const tr of project.tracks) {
+    if (tr.hidden || tr.type === 'audio') continue
+    for (const clip of tr.clips) {
+      if (clip.kind !== 'video' || !(clip.stabilizeConfig?.enabled || clip.stabilize)) continue
+      const level = clip.stabilizeConfig?.level || 'recommended'
+      if (getCachedStabilizeTrajectory(clip, level)) continue
+      const key = getStabilizeCacheKey(clip, level)
+      loads.push(
+        loadIdbCacheEntry<StabilizeTrajectory>(key).then((entry) => {
+          if (entry && Array.isArray(entry.times) && entry.times.length > 0) {
+            memoryStabilizeCache.set(key, entry)
+            hydrated = true
+          }
+        })
+      )
+    }
+  }
+  if (loads.length > 0) {
+    await Promise.allSettled(loads)
+  }
+  return hydrated
 }
 
 export async function prewarmStabilizeForProject(

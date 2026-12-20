@@ -3,6 +3,7 @@ import {
   clearStabilizeMemoryCache,
   analyzeLumaFramesStabilize,
   evaluateStabilizeTrajectoryAt,
+  getCachedStabilizeTrajectory,
   getStabilizeCacheKey,
   setCachedStabilizeTrajectory,
 } from './stabilizer'
@@ -360,11 +361,167 @@ describe('Retouch, Makeup, Reshape, Body & Pipeline Order', () => {
     ]
     // Face 2 center wasn't retouched when target === 'face1' (except tiny overall body warp edge if any)
     expect(Math.abs(dualAfterRightCheek[0] - dualBeforeRightCheek[0])).toBeLessThan(20)
-    // All pixel values stay valid 0..255 without NaN
+    // All pixel values stay valid 0..255 without NaN (fast O(N) check without 115k expect allocations)
+    let invalidPixels = 0
     for (let i = 0; i < dual.data.length; i++) {
-      expect(dual.data[i]).toBeGreaterThanOrEqual(0)
-      expect(dual.data[i]).toBeLessThanOrEqual(255)
+      const v = dual.data[i]
+      if (!Number.isFinite(v) || v < 0 || v > 255) invalidPixels++
     }
+    expect(invalidPixels).toBe(0)
+  })
+
+  it('guards stabilize level cache mismatches, computes borderless cropScale under combined shift+rotation, and invalidates landmark cache on crop', () => {
+    clearStabilizeMemoryCache()
+    const clip = createDefaultClip({
+      id: 'stab-level-1',
+      trackId: 'tr-1',
+      name: 'Clip.mp4',
+      kind: 'video',
+      mediaId: 'med-lvl-1',
+      src: 'blob:lvl-1',
+      start: 0,
+      duration: 4,
+      stabilize: true,
+      stabilizeConfig: {
+        enabled: true,
+        level: 'most_stable',
+        progress: 100,
+        status: 'ready',
+        cropScale: 1.15,
+        cacheKey: 'media:med-lvl-1::recommended', // stale key from previous level
+      },
+    })
+    setCachedStabilizeTrajectory({
+      key: 'media:med-lvl-1::recommended',
+      level: 'recommended',
+      sourceStart: 0,
+      sourceEnd: 4,
+      cropScale: 1.08,
+      times: [0, 4],
+      dx: [0.01, -0.01],
+      dy: [0, 0],
+      da: [0, 0],
+      ds: [1.08, 1.08],
+      updatedAt: new Date().toISOString(),
+    })
+
+    // Must NOT return 'recommended' trajectory when clip level is 'most_stable'
+    expect(getCachedStabilizeTrajectory(clip)).toBeNull()
+
+    // Verify cropScale keeps all 4 viewport corners inside the transformed image even under combined shift + rotation
+    const w = 96
+    const h = 54
+    const frames: LumaFrame[] = [0, 6, -6, 6, -6, 5].map((sx, idx) => {
+      const rgba = new Uint8ClampedArray(w * h * 4)
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const tx = x - sx
+          const ty = y - (idx % 2 === 0 ? 3 : -3) + (x > w * 0.5 ? (idx % 2) * 2 : -(idx % 2) * 2)
+          const val = ((Math.floor(tx / 6) + Math.floor(ty / 6)) % 2 === 0 ? 220 : 30) + ((tx * 5 + ty * 3) % 20)
+          const p = (y * w + x) * 4
+          rgba[p] = val
+          rgba[p + 1] = val
+          rgba[p + 2] = val
+          rgba[p + 3] = 255
+        }
+      }
+      return { time: idx * 0.15, width: w, height: h, luma: rgbaToLuma(rgba, w, h) }
+    })
+    const traj = analyzeLumaFramesStabilize(frames, 'most_stable', 'k-border-check')
+    const aspect = w / h
+    for (let i = 0; i < traj.times.length; i++) {
+      const dx = traj.dx[i]
+      const dy = traj.dy[i]
+      const da = traj.da[i]
+      const ds = traj.ds[i]
+      const cos = Math.cos(-da)
+      const sin = Math.sin(-da)
+      for (const cx of [-0.5, 0.5]) {
+        for (const cy of [-0.5 / aspect, 0.5 / aspect]) {
+          const vx = cx - dx
+          const vy = cy - dy / aspect
+          const ix = (vx * cos - vy * sin) / ds
+          const iy = ((vx * sin + vy * cos) * aspect) / ds
+          expect(Math.abs(ix)).toBeLessThanOrEqual(0.5 + 1e-4)
+          expect(Math.abs(iy)).toBeLessThanOrEqual(0.5 + 1e-4)
+        }
+      }
+    }
+
+    // Landmark cache key must differ when crop changes
+    const uncroppedKey = getLandmarkCacheKey(clip, 0, 320, 180)
+    const croppedKey = getLandmarkCacheKey({ ...clip, cropLeft: 10, cropRight: 10 }, 0, 320, 180)
+    expect(croppedKey).not.toBe(uncroppedKey)
+
+    // Migration cleans up stale 'analyzing' status
+    const mig = migrateProjectToV2({
+      id: 'm-analyzing',
+      name: 'Analyzing',
+      tracks: [
+        {
+          id: 't1',
+          type: 'video',
+          clips: [
+            {
+              id: 'c1',
+              name: 'Vid',
+              kind: 'video',
+              start: 0,
+              duration: 3,
+              stabilize: true,
+              stabilizeConfig: { enabled: true, level: 'recommended', progress: 40, status: 'analyzing', cropScale: 1.08 },
+            },
+          ],
+        },
+      ],
+    })
+    expect(mig.project.tracks[0].clips[0].stabilizeConfig.status).toBe('ready')
+    expect(mig.project.tracks[0].clips[0].stabilizeConfig.progress).toBe(100)
+    clearStabilizeMemoryCache()
+  })
+
+  it('produces distinct pixel outputs for differentiated Makeup presets (e.g. cat-eye vs natural-line, vline vs nose-bridge)', () => {
+    clearLandmarkCache()
+    const a = createSyntheticPortraitImageData(120, 120, false)
+    const b = createSyntheticPortraitImageData(120, 120, false)
+
+    const clipCat = createDefaultClip({
+      id: 'mk-a',
+      trackId: 't1',
+      name: 'A',
+      kind: 'image',
+      start: 0,
+      duration: 2,
+      makeup: {
+        ...createDefaultClip({ id: 'x', trackId: 't', name: 'x', kind: 'image', start: 0, duration: 1 }).makeup,
+        eyeliner: { presetId: 'cat-eye', color: '#141112', intensity: 85 },
+        contour: { presetId: 'vline', intensity: 75 },
+      },
+    })
+    const clipNat = createDefaultClip({
+      id: 'mk-b',
+      trackId: 't1',
+      name: 'B',
+      kind: 'image',
+      start: 0,
+      duration: 2,
+      makeup: {
+        ...createDefaultClip({ id: 'x', trackId: 't', name: 'x', kind: 'image', start: 0, duration: 1 }).makeup,
+        eyeliner: { presetId: 'natural-line', color: '#141112', intensity: 85 },
+        contour: { presetId: 'nose-bridge', intensity: 75 },
+      },
+    })
+
+    processBeautyImageData(a, 120, 120, clipCat, 0)
+    processBeautyImageData(b, 120, 120, clipNat, 0)
+
+    let diffCount = 0
+    for (let i = 0; i < a.data.length; i += 4) {
+      if (Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]) > 3) {
+        diffCount++
+      }
+    }
+    expect(diffCount).toBeGreaterThan(20)
   })
 
   it('runs Beauty BEFORE Chroma Key / Smart Cutout and never draws raw frame over transparent cutout', () => {

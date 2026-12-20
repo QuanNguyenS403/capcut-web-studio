@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_MAKEUP_CONFIG,
   DEFAULT_RESHAPE_CONFIG,
+  DEFAULT_RETOUCH_BODY,
   type BlushStyle,
   type Clip,
   type LipstickFinish,
@@ -135,10 +136,16 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
 
   const anyActive = hasAnyBeautyEffect(clip)
 
+  const activeLook =
+    makeup.lookId !== 'none' && makeup.lookIntensity > 0
+      ? MAKEUP_LOOK_PRESETS.find((l) => l.id === makeup.lookId)
+      : undefined
+
   const getMakeupCatActive = (cat: MakeupCategoryId): boolean => {
-    if (cat === 'looks') return makeup.lookId !== 'none' && makeup.lookIntensity > 0
+    if (cat === 'looks') return Boolean(activeLook)
     const s = makeup[cat]
-    return s.presetId !== 'none' && s.intensity > 0
+    if (s.presetId !== 'none' && s.intensity > 0) return true
+    return Boolean(activeLook?.patch[cat]?.presetId && activeLook.patch[cat]?.presetId !== 'none')
   }
 
   const activeReshapeSpec = RESHAPE_GROUPS.find((g) => g.id === reshapeGroup) || RESHAPE_GROUPS[0]
@@ -419,6 +426,10 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
               const catId = makeupCat
               const presets = MAKEUP_PRESET_MAP[catId]
               const current = makeup[catId]
+              const lookInherited =
+                current.presetId === 'none' && activeLook?.patch[catId]?.presetId && activeLook.patch[catId]?.presetId !== 'none'
+                  ? activeLook.patch[catId]
+                  : undefined
               const patchCat = (patch: Partial<typeof current>) => {
                 updateMakeup({
                   [catId]: { ...current, ...patch },
@@ -427,6 +438,11 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
 
               return (
                 <div className="space-y-2.5 p-2 rounded-lg border" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}>
+                  {lookInherited && (
+                    <div className="text-[10px] px-2 py-1 rounded bg-[#00C4CC]/10 text-[#00A8B0]">
+                      Đang dùng theo bộ "{activeLook?.name}" (chọn mẫu bên dưới để tùy chỉnh riêng)
+                    </div>
+                  )}
                   <div className="grid grid-cols-3 gap-1.5">
                     {presets.map((p) => {
                       const isSel = current.presetId === p.id
@@ -605,18 +621,31 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
 
       {/* TAB 4: CƠ THỂ (12 thanh trượt) */}
       {tab === 'body' && (
-        <div className="space-y-2 pt-0.5 p-2 rounded-lg border" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}>
-          {BODY_SLIDER_SPECS.map((s) => (
-            <BeautySlider
-              key={s.key}
-              label={s.label}
-              value={body[s.key]}
-              min={s.min}
-              max={s.max}
-              onStartDrag={onBeginUndoStep}
-              onChange={(val) => updateBody({ [s.key]: val })}
-            />
-          ))}
+        <div className="space-y-2.5 pt-0.5">
+          <div className="space-y-2 p-2 rounded-lg border" style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}>
+            {BODY_SLIDER_SPECS.map((s) => (
+              <BeautySlider
+                key={s.key}
+                label={s.label}
+                value={body[s.key]}
+                min={s.min}
+                max={s.max}
+                onStartDrag={onBeginUndoStep}
+                onChange={(val) => updateBody({ [s.key]: val })}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onBeginUndoStep?.()
+              onUpdateClip(clip.id, { retouchBody: { ...DEFAULT_RETOUCH_BODY } })
+            }}
+            style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
+            className="cursor-pointer w-full py-1 rounded-lg border text-[10px] opacity-80 hover:opacity-100"
+          >
+            Đặt lại toàn bộ Cơ thể
+          </button>
         </div>
       )}
     </div>
