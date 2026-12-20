@@ -22,6 +22,7 @@ import {
   VolumeX,
 } from 'lucide-react'
 import { getEffectiveAudioRate } from '../../engine/audioEngine'
+import { resolveFastMediaSrc } from '../../engine/db'
 import {
   computeClipFrameGeometry,
   computeSourceTime,
@@ -208,10 +209,16 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     for (const tr of project.tracks) {
       for (const clip of tr.clips) {
         if (!clip.src) continue
+        const resolved = resolveFastMediaSrc(clip.src)
         if (clip.kind === 'video' && !mediaCache.videos.has(clip.src)) {
+          const existing = resolved !== clip.src ? mediaCache.videos.get(resolved) : undefined
+          if (existing) {
+            mediaCache.videos.set(clip.src, existing)
+            continue
+          }
           const v = document.createElement('video')
-          v.src = clip.src
-          v.crossOrigin = 'anonymous'
+          v.src = resolved
+          if (!resolved.startsWith('blob:')) v.crossOrigin = 'anonymous'
           v.preload = 'auto'
           v.playsInline = true
           v.addEventListener('loadeddata', redrawNow)
@@ -219,14 +226,24 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           v.addEventListener('canplay', redrawNow)
           mediaCache.videos.set(clip.src, v)
         } else if ((clip.kind === 'image' || clip.kind === 'sticker') && !mediaCache.images.has(clip.src)) {
+          const existing = resolved !== clip.src ? mediaCache.images.get(resolved) : undefined
+          if (existing) {
+            mediaCache.images.set(clip.src, existing)
+            continue
+          }
           const img = new Image()
-          img.crossOrigin = 'anonymous'
-          img.src = clip.src
+          if (!resolved.startsWith('blob:')) img.crossOrigin = 'anonymous'
+          img.src = resolved
           img.onload = redrawNow
           mediaCache.images.set(clip.src, img)
         } else if (clip.kind === 'audio' && !mediaCache.audios.has(clip.src)) {
+          const existing = resolved !== clip.src ? mediaCache.audios.get(resolved) : undefined
+          if (existing) {
+            mediaCache.audios.set(clip.src, existing)
+            continue
+          }
           const a = document.createElement('audio')
-          a.src = clip.src
+          a.src = resolved
           a.preload = 'auto'
           mediaCache.audios.set(clip.src, a)
         }

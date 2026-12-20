@@ -316,24 +316,235 @@ export async function deleteProjectLocally(id: string): Promise<void> {
   }
 }
 
-export async function uploadMediaLocally(file: File): Promise<{ url: string; storedLocally: boolean }> {
-  try {
-    const res = await apiFetch(`${API_BASE}/media`, {
+const MEDIA_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024
+const DEFAULT_UPLOAD_TIMEOUT_MS = 45_000
+const localMediaBlobAliases = new Map<string, string>()
+
+export function registerLocalMediaBlobUrl(remoteUrl: string, localBlobUrl: string): void {
+  if (!remoteUrl || !localBlobUrl || remoteUrl === localBlobUrl) return
+  localMediaBlobAliases.set(remoteUrl, localBlobUrl)
+}
+
+export function resolveFastMediaSrc(src: string): string {
+  if (!src) return src
+  return localMediaBlobAliases.get(src) || src
+}
+
+export function clearLocalMediaBlobAliases(): void {
+  localMediaBlobAliases.clear()
+}
+
+export async function xhrPostBinary(
+  url: string,
+  body: Blob,
+  headers: Record<string, string>,
+  onProgress?: (loaded: number, total: number) => void,
+  timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
+  signal?: AbortSignal
+): Promise<{ status: number; ok: boolean; json: () => Promise<unknown>; text: () => Promise<string> }> {
+  const wsId = getWorkspaceId()
+  if (typeof XMLHttpRequest === 'undefined') {
+    const res = await fetch(url, {
       method: 'POST',
-      headers: {
-        'X-Filename': file.name,
-        'X-Mime-Type': file.type || 'application/octet-stream',
-      },
-      body: file,
+      headers: { 'X-Workspace-Id': wsId, ...headers },
+      signal,
+      body,
     })
-    if (res.ok) {
-      const data = await res.json()
-      return { url: data.media.url, storedLocally: true }
+    onProgress?.(body.size, body.size)
+    return {
+      status: res.status,
+      ok: res.ok,
+      json: () => res.json(),
+      text: () => res.text(),
     }
-  } catch {
-    // Fallback to browser ObjectURL
   }
-  return { url: URL.createObjectURL(file), storedLocally: false }
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url, true)
+    xhr.timeout = timeoutMs
+    xhr.setRequestHeader('X-Workspace-Id', wsId)
+    for (const [k, v] of Object.entries(headers)) {
+      if (v) xhr.setRequestHeader(k, v)
+    }
+
+    const onAbort = () => {
+      try { xhr.abort() } catch {}
+    }
+    if (signal) {
+      if (signal.aborted) {
+        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+
+    const cleanup = () => {
+      if (signal) signal.removeEventListener('abort', onAbort)
+    }
+
+    if (xhr.upload && onProgress) {
+      xhr.upload.onprogress = (ev) => {
+        const total = ev.lengthComputable && ev.total > 0 ? ev.total : body.size
+        onProgress(Math.min(ev.loaded, total), total)
+      }
+    }
+
+    xhr.onload = () => {
+      cleanup()
+      const responseText = xhr.responseText || ''
+      resolve({
+        status: xhr.status,
+        ok: xhr.status >= 200 && xhr.status < 300,
+        json: async () => JSON.parse(responseText || '{}'),
+        text: async () => responseText,
+      })
+    }
+    xhr.onerror = () => {
+      cleanup()
+      reject(new Error('Network error during upload'))
+    }
+    xhr.ontimeout = () => {
+      cleanup()
+      reject(new Error(`Upload timed out after ${timeoutMs}ms`))
+    }
+    xhr.onabort = () => {
+      cleanup()
+      reject(Object.assign(new Error('Upload aborted'), { name: 'AbortError' }))
+    }
+    xhr.send(body)
+  })
+}
+
+async function postChunkWithRetry(
+  url: string,
+  chunk: Blob,
+  headers: Record<string, string>,
+  onProgress?: (loaded: number, total: number) => void,
+  timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
+  maxAttempts = 2
+): Promise<{ status: number; ok: boolean; json: () => Promise<unknown>; text: () => Promise<string> }> {
+  let lastErr: unknown = null
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const resp = await xhrPostBinary(url, chunk, headers, onProgress, timeoutMs)
+      if (resp.ok || (resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429)) {
+        return resp
+      }
+      lastErr = new Error(`HTTP ${resp.status}`)
+    } catch (err) {
+      lastErr = err
+    }
+    if (attempt < maxAttempts) {
+      await new Promise((r) => setTimeout(r, 400 * attempt))
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Upload failed')
+}
+
+export async function uploadMediaWithProgress(
+  file: File,
+  options: {
+    onProgress?: (percent: number) => void
+    chunkSizeBytes?: number
+    timeoutMs?: number
+    localUrl?: string
+  } = {}
+): Promise<{ url: string; storedLocally: boolean; error?: string }> {
+  const chunkSize = options.chunkSizeBytes ?? MEDIA_UPLOAD_CHUNK_BYTES
+  const timeoutMs = options.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
+  const mimeType = file.type || 'application/octet-stream'
+
+  try {
+    // Use chunked upload for files larger than chunkSize when running in a browser XHR environment
+    if (file.size > chunkSize && typeof XMLHttpRequest !== 'undefined') {
+      const totalChunks = Math.ceil(file.size / chunkSize)
+      const uploadId = `up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      let finalUrl = ''
+
+      for (let idx = 0; idx < totalChunks; idx++) {
+        const start = idx * chunkSize
+        const end = Math.min(file.size, start + chunkSize)
+        const slice = file.slice(start, end)
+        const resp = await postChunkWithRetry(
+          `${API_BASE}/media/chunk`,
+          slice,
+          {
+            'X-Upload-Id': uploadId,
+            'X-Chunk-Index': String(idx),
+            'X-Total-Chunks': String(totalChunks),
+            'X-Filename': file.name,
+            'X-Mime-Type': mimeType,
+          },
+          (loaded) => {
+            const pct = Math.min(99, Math.round(((start + loaded) / Math.max(1, file.size)) * 100))
+            options.onProgress?.(pct)
+          },
+          timeoutMs
+        )
+        if (!resp.ok) {
+          const msg = await resp.text().catch(() => `HTTP ${resp.status}`)
+          return { url: options.localUrl || URL.createObjectURL(file), storedLocally: false, error: msg }
+        }
+        const data = (await resp.json()) as { complete?: boolean; media?: { url?: string } }
+        if (data.media?.url) {
+          finalUrl = data.media.url
+        }
+      }
+
+      if (finalUrl) {
+        if (options.localUrl) registerLocalMediaBlobUrl(finalUrl, options.localUrl)
+        options.onProgress?.(100)
+        return { url: finalUrl, storedLocally: true }
+      }
+    }
+
+    // Single-request upload (small files or fetch-only test environment)
+    const headers: Record<string, string> = {
+      'X-Filename': file.name,
+      'X-Mime-Type': mimeType,
+    }
+    const resp =
+      typeof XMLHttpRequest !== 'undefined'
+        ? await postChunkWithRetry(
+            `${API_BASE}/media`,
+            file,
+            headers,
+            (loaded, total) => {
+              const pct = Math.min(99, Math.round((loaded / Math.max(1, total)) * 100))
+              options.onProgress?.(pct)
+            },
+            timeoutMs
+          )
+        : await apiFetch(`${API_BASE}/media`, {
+            method: 'POST',
+            headers,
+            body: file,
+          })
+
+    if (resp.ok) {
+      const data = (await resp.json()) as { media?: { url?: string } }
+      const url = data.media?.url
+      if (url) {
+        if (options.localUrl) registerLocalMediaBlobUrl(url, options.localUrl)
+        options.onProgress?.(100)
+        return { url, storedLocally: true }
+      }
+    }
+  } catch (err) {
+    // Fallback to browser ObjectURL
+    return {
+      url: options.localUrl || URL.createObjectURL(file),
+      storedLocally: false,
+      error: err instanceof Error ? err.message : 'Upload failed',
+    }
+  }
+  return { url: options.localUrl || URL.createObjectURL(file), storedLocally: false }
+}
+
+export async function uploadMediaLocally(file: File): Promise<{ url: string; storedLocally: boolean }> {
+  const result = await uploadMediaWithProgress(file)
+  return { url: result.url, storedLocally: result.storedLocally }
 }
 
 export async function requestServerTts(

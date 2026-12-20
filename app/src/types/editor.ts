@@ -272,6 +272,9 @@ export interface MediaAsset {
   storedLocally?: boolean
   origin?: 'uploaded' | 'generated' | 'demo'
   status?: 'reading' | 'ready' | 'error'
+  uploadStatus?: 'local-only' | 'uploading' | 'synced' | 'error'
+  uploadProgress?: number
+  fileSize?: number
   errorMessage?: string
   hasAudio?: boolean
   createdAt: string

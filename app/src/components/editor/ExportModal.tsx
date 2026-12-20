@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Crown, Download, Film, Loader2, RefreshCw, X } from 'lucide-react'
 import { renderTimelineAudioWav } from '../../engine/audioEngine'
 import { computeSourceTime, renderProjectFrame, type MediaElementCache } from '../../engine/compositor'
-import { apiFetch } from '../../engine/db'
+import { apiFetch, resolveFastMediaSrc, xhrPostBinary } from '../../engine/db'
 import type { Project, UiPreferences } from '../../types/editor'
 
 interface ExportModalProps {
@@ -18,6 +18,7 @@ interface ExportModalProps {
 async function seekVideoTo(video: HTMLVideoElement, targetTime: number): Promise<void> {
   const clamped = Math.max(0, Math.min(Number.isFinite(video.duration) && video.duration > 0 ? video.duration : targetTime, targetTime))
   if (Math.abs(video.currentTime - clamped) < 0.015 && video.readyState >= 2) return
+  const isLocalBlob = video.src.startsWith('blob:')
   await new Promise<void>((resolve) => {
     let done = false
     const finish = () => {
@@ -27,7 +28,7 @@ async function seekVideoTo(video: HTMLVideoElement, targetTime: number): Promise
       resolve()
     }
     video.addEventListener('seeked', finish, { once: true })
-    setTimeout(finish, 140)
+    setTimeout(finish, isLocalBlob ? 80 : 140)
     try {
       video.currentTime = clamped
     } catch {
@@ -57,6 +58,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [quality, setQuality] = useState<'low' | 'recommended' | 'high' | 'lossless'>('high')
   const [exporting, setExporting] = useState(false)
   const [progress, setProgress] = useState(0)
+  const [stageLabel, setStageLabel] = useState('')
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
   const [downloadName, setDownloadName] = useState<string>('')
   const [exportNote, setExportNote] = useState<string | null>(null)
@@ -120,6 +122,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setCancelled(false)
     setExporting(true)
     setProgress(5)
+    setStageLabel(isLegacy ? 'Mixing timeline audio...' : 'Đang trộn âm thanh...')
     setDownloadUrl(null)
     setExportNote(null)
     setExportError(null)
@@ -183,6 +186,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
       let audioFileHeader = ''
       if (wavBlob && hasAudio) {
+        setStageLabel(isLegacy ? 'Uploading audio track...' : 'Đang tải âm thanh lên máy chủ...')
         try {
           const audioRes = await apiFetch('/api/export/upload-audio', {
             method: 'POST',
@@ -198,6 +202,39 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
       }
 
+      // Ensure all visual clip elements use cached local blobs when available before capture starts
+      for (const tr of exportProj.tracks) {
+        if (tr.hidden || tr.type === 'audio') continue
+        for (const clip of tr.clips) {
+          if (!clip.src) continue
+          const fastSrc = resolveFastMediaSrc(clip.src)
+          if (clip.kind === 'video' && !mediaCache.videos.has(clip.src)) {
+            const existing = fastSrc !== clip.src ? mediaCache.videos.get(fastSrc) : undefined
+            if (existing) {
+              mediaCache.videos.set(clip.src, existing)
+            } else {
+              const v = document.createElement('video')
+              v.src = fastSrc
+              if (!fastSrc.startsWith('blob:')) v.crossOrigin = 'anonymous'
+              v.preload = 'auto'
+              v.playsInline = true
+              mediaCache.videos.set(clip.src, v)
+            }
+          } else if ((clip.kind === 'image' || clip.kind === 'sticker') && !mediaCache.images.has(clip.src)) {
+            const existing = fastSrc !== clip.src ? mediaCache.images.get(fastSrc) : undefined
+            if (existing) {
+              mediaCache.images.set(clip.src, existing)
+            } else {
+              const img = new Image()
+              if (!fastSrc.startsWith('blob:')) img.crossOrigin = 'anonymous'
+              img.src = fastSrc
+              mediaCache.images.set(clip.src, img)
+            }
+          }
+        }
+      }
+
+      setStageLabel(isLegacy ? 'Rendering video frames...' : 'Đang dựng khung hình...')
       const off = document.createElement('canvas')
       off.width = width
       off.height = height
@@ -205,7 +242,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (!ctx) throw new Error('Không thể khởi tạo bộ vẽ xuất video')
       const stream = off.captureStream(fps)
 
-      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm'
+      const preferVp8 = format !== 'webm' && MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+      const mime = preferVp8
+        ? 'video/webm;codecs=vp8'
+        : MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+          ? 'video/webm;codecs=vp9'
+          : 'video/webm'
       const recorder = new MediaRecorder(stream, {
         mimeType: mime,
         videoBitsPerSecond: bps,
@@ -235,18 +277,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           throw new Error('CANCELLED')
         }
         const t = Math.min(duration, f / fps)
+        const seekTasks: Promise<void>[] = []
         for (const tr of exportProj.tracks) {
           if (tr.hidden || tr.type === 'audio') continue
           for (const clip of tr.clips) {
             if (clip.kind === 'video' && clip.src && t >= clip.start && t < clip.start + clip.duration) {
               const v = mediaCache.videos.get(clip.src)
-              if (v) await seekVideoTo(v, computeSourceTime(clip, t - clip.start))
+              if (v) seekTasks.push(seekVideoTo(v, computeSourceTime(clip, t - clip.start)))
             }
           }
         }
+        if (seekTasks.length > 0) await Promise.all(seekTasks)
 
         renderProjectFrame(ctx, exportProj, t, mediaCache, null)
-        setProgress(Math.min(86, 12 + Math.round((f / totalFrames) * 74)))
+        setProgress(Math.min(85, 12 + Math.round((f / totalFrames) * 73)))
 
         const targetWall = startWall + (f + 1) * stepMs
         const waitMs = Math.max(4, Math.min(35, targetWall - performance.now()))
@@ -259,7 +303,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (!rawBlob || rawBlob.size === 0) {
         throw new Error('Tệp video xuất ra không có dữ liệu (0 byte)')
       }
-      setProgress(90)
+      setProgress(86)
 
       let serverReason = ''
       try {
@@ -274,14 +318,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         if (audioFileHeader) headers['X-Audio-File'] = audioFileHeader
 
-        const res = await apiFetch('/api/export/render', {
-          method: 'POST',
-          signal: abortRef.current.signal,
+        setStageLabel(isLegacy ? 'Uploading render payload...' : 'Đang tải video lên máy chủ (0%)...')
+        const res = await xhrPostBinary(
+          '/api/export/render',
+          rawBlob,
           headers,
-          body: rawBlob,
-        })
+          (loaded, total) => {
+            const pct = Math.round((loaded / Math.max(1, total)) * 100)
+            setProgress(86 + Math.round(pct * 0.1))
+            if (pct >= 100) {
+              setStageLabel(isLegacy ? 'Transcoding with FFmpeg...' : 'Đang xử lý FFmpeg trên máy chủ...')
+            } else {
+              setStageLabel(isLegacy ? `Uploading (${pct}%)...` : `Đang tải video lên máy chủ (${pct}%)...`)
+            }
+          },
+          120_000,
+          abortRef.current.signal
+        )
         if (res.ok) {
-          const data = await res.json()
+          const data = (await res.json()) as { export: { url: string; filename?: string; size: number } }
           setDownloadUrl(data.export.url)
           setDownloadName(data.export.filename || `${filename}.${format}`)
           setExportNote(
@@ -293,7 +348,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           setExporting(false)
           return
         }
-        const errJson = await res.json().catch(() => null)
+        const errJson = (await res.json().catch(() => null)) as { error?: string } | null
         serverReason = errJson?.error ? ` (${errJson.error})` : ` (HTTP ${res.status})`
       } catch (err: any) {
         if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
@@ -462,7 +517,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="space-y-1.5 pt-1">
               <div className="flex justify-between text-[#00A8B0] font-semibold">
                 <span className="flex items-center gap-1.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> {isLegacy ? 'Rendering & Encoding locally...' : 'Đang kết xuất...'}
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> {stageLabel || (isLegacy ? 'Rendering & Encoding locally...' : 'Đang kết xuất...')}
                 </span>
                 <span>{progress}%</span>
               </div>

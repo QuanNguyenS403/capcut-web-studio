@@ -1,4 +1,31 @@
 import type { BeatMarker, Clip, Project } from '../types/editor'
+import { resolveFastMediaSrc } from './db'
+
+const AUDIO_CACHE_LIMIT = 8
+const audioBufferCache = new Map<string, AudioBuffer>()
+
+export function clearAudioBufferCache(): void {
+  audioBufferCache.clear()
+}
+
+function getCachedAudioBuffer(key: string): AudioBuffer | null {
+  const hit = audioBufferCache.get(key)
+  if (!hit) return null
+  audioBufferCache.delete(key)
+  audioBufferCache.set(key, hit)
+  return hit
+}
+
+function setCachedAudioBuffer(key: string, buf: AudioBuffer): void {
+  if (!key) return
+  if (audioBufferCache.has(key)) audioBufferCache.delete(key)
+  audioBufferCache.set(key, buf)
+  while (audioBufferCache.size > AUDIO_CACHE_LIMIT) {
+    const oldest = audioBufferCache.keys().next().value
+    if (!oldest) break
+    audioBufferCache.delete(oldest)
+  }
+}
 
 export function getEffectiveAudioRate(clip: Clip): number {
   const base = Math.max(0.25, Math.min(4, clip.speed.rate || 1))
@@ -194,29 +221,58 @@ export function detectSpeechSegmentsFromPcm(
   }))
 }
 
-export async function decodeAudioFromSrc(src: string): Promise<AudioBuffer | null> {
+export async function decodeAudioFromSrc(
+  src: string,
+  options: { maxBytes?: number; timeoutMs?: number } = {}
+): Promise<AudioBuffer | null> {
+  if (!src) return null
+  const fastSrc = resolveFastMediaSrc(src)
+  const cached = getCachedAudioBuffer(fastSrc) ?? getCachedAudioBuffer(src)
+  if (cached) return cached
+
   if (typeof window === 'undefined') return null
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
   if (!AudioCtx) return null
+
+  const controller = typeof AbortController !== 'undefined' && options.timeoutMs ? new AbortController() : null
+  const timer =
+    controller && options.timeoutMs ? setTimeout(() => controller.abort(), options.timeoutMs) : null
+
   try {
-    const resp = await fetch(src)
+    const resp = await fetch(fastSrc, controller ? { signal: controller.signal } : undefined)
     if (!resp.ok) return null
+    const contentLen = Number(resp.headers?.get?.('content-length') || 0)
+    if (options.maxBytes && contentLen > options.maxBytes) {
+      return null
+    }
     const arr = await resp.arrayBuffer()
+    if (options.maxBytes && arr.byteLength > options.maxBytes) {
+      return null
+    }
     const ctx = new AudioCtx()
     try {
-      return await ctx.decodeAudioData(arr)
+      const decoded = await ctx.decodeAudioData(arr)
+      setCachedAudioBuffer(fastSrc, decoded)
+      if (src !== fastSrc) setCachedAudioBuffer(src, decoded)
+      return decoded
     } finally {
       ctx.close().catch(() => {})
     }
   } catch {
     return null
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 
-export async function extractAudioWaveformPeaks(src: string, buckets = 48): Promise<number[] | null> {
-  const buf = await decodeAudioFromSrc(src)
+export async function extractAudioWaveformPeaks(
+  src: string,
+  buckets = 48,
+  options: { maxBytes?: number; timeoutMs?: number } = {}
+): Promise<number[] | null> {
+  const buf = await decodeAudioFromSrc(src, options)
   if (!buf) return null
   return extractWaveformFromSamples(buf.getChannelData(0), buckets)
 }

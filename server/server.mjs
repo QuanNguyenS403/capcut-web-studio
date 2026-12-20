@@ -520,6 +520,121 @@ export function createCapCutServer(options = {}) {
     })
   }
 
+  function safeUnlink(filePath) {
+    try {
+      if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath)
+    } catch {
+      // ignore cleanup errors
+    }
+  }
+
+  function streamBodyToFile(req, destPath, maxBytes = maxUploadBytes) {
+    return new Promise((resolve, reject) => {
+      let size = 0
+      let settled = false
+      const ws = fs.createWriteStream(destPath)
+
+      const fail = (err) => {
+        if (settled) return
+        settled = true
+        try { ws.destroy() } catch {}
+        safeUnlink(destPath)
+        reject(err)
+      }
+
+      ws.on('error', fail)
+      req.on('aborted', () => fail(new Error('Upload aborted')))
+      req.on('error', fail)
+
+      req.on('data', (chunk) => {
+        if (settled) return
+        size += chunk.length
+        if (size > maxBytes) {
+          const err = new Error(`File too large (max ${maxUploadMb}MB)`)
+          err.statusCode = 413
+          req.destroy()
+          fail(err)
+          return
+        }
+        if (!ws.write(chunk)) {
+          req.pause()
+        }
+      })
+
+      ws.on('drain', () => {
+        if (!settled) req.resume()
+      })
+
+      req.on('end', () => {
+        if (settled) return
+        ws.end(() => {
+          if (settled) return
+          settled = true
+          resolve({ size })
+        })
+      })
+    })
+  }
+
+  async function streamConcatFiles(partPaths, destPath, maxBytes = maxUploadBytes) {
+    let totalSize = 0
+    for (const p of partPaths) {
+      totalSize += fs.statSync(p).size
+      if (totalSize > maxBytes) {
+        const err = new Error(`File too large (max ${maxUploadMb}MB)`)
+        err.statusCode = 413
+        throw err
+      }
+    }
+    const out = fs.createWriteStream(destPath)
+    try {
+      for (const partPath of partPaths) {
+        await new Promise((resolve, reject) => {
+          const inp = fs.createReadStream(partPath)
+          inp.on('error', reject)
+          out.on('error', reject)
+          inp.on('end', resolve)
+          inp.pipe(out, { end: false })
+        })
+      }
+      await new Promise((resolve, reject) => {
+        out.on('error', reject)
+        out.end(resolve)
+      })
+      return { size: totalSize }
+    } catch (err) {
+      try { out.destroy() } catch {}
+      safeUnlink(destPath)
+      throw err
+    }
+  }
+
+  function makeStoredMediaTarget(ws, rawName) {
+    const id = crypto.randomBytes(6).toString('hex')
+    const ext = path.extname(rawName) || '.bin'
+    const base = path.basename(rawName, ext).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40)
+    const storedName = `${id}-${base}${ext}`
+    const dest = safeResolve(ws.mediaDir, storedName)
+    return { id, storedName, dest }
+  }
+
+  function persistMediaEntry(ws, { id, rawName, storedName, mimeType, size }) {
+    const wsSuffix = ws.id ? `?ws=${encodeURIComponent(ws.id)}` : ''
+    const entry = {
+      id,
+      originalName: rawName,
+      storedName,
+      mimeType,
+      size,
+      url: `/api/media/${encodeURIComponent(storedName)}${wsSuffix}`,
+      createdAt: new Date().toISOString(),
+    }
+    const db = readDb(ws.dbFile)
+    db.media.unshift(entry)
+    writeDb(db, ws.dbFile)
+    return entry
+  }
+
   function securityHeaders(extra = {}) {
     return {
       'X-Content-Type-Options': 'nosniff',
@@ -536,7 +651,7 @@ export function createCapCutServer(options = {}) {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
+      'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
     }))
     res.end(body)
   }
@@ -639,7 +754,7 @@ export function createCapCutServer(options = {}) {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, securityHeaders({
         'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
+        'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
       }))
       res.end()
       return
@@ -783,32 +898,61 @@ export function createCapCutServer(options = {}) {
         const ws = resolveRequestWorkspace(req, url)
         const rawName = String(req.headers['x-filename'] || `media-${Date.now()}.bin`)
         const mimeType = String(req.headers['x-mime-type'] || 'application/octet-stream')
-        const buf = await readBinaryBody(req)
-        if (buf.length === 0) {
+        const { id, storedName, dest } = makeStoredMediaTarget(ws, rawName)
+        const { size } = await streamBodyToFile(req, dest)
+        if (size === 0) {
+          safeUnlink(dest)
           sendJson(res, 400, { error: 'Uploaded media file is empty' })
           return
         }
-        const id = crypto.randomBytes(6).toString('hex')
-        const ext = path.extname(rawName) || '.bin'
-        const base = path.basename(rawName, ext).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40)
-        const storedName = `${id}-${base}${ext}`
-        const dest = safeResolve(ws.mediaDir, storedName)
-        fs.writeFileSync(dest, buf)
-
-        const wsSuffix = ws.id ? `?ws=${encodeURIComponent(ws.id)}` : ''
-        const entry = {
-          id,
-          originalName: rawName,
-          storedName,
-          mimeType,
-          size: buf.length,
-          url: `/api/media/${encodeURIComponent(storedName)}${wsSuffix}`,
-          createdAt: new Date().toISOString(),
-        }
-        const db = readDb(ws.dbFile)
-        db.media.unshift(entry)
-        writeDb(db, ws.dbFile)
+        const entry = persistMediaEntry(ws, { id, rawName, storedName, mimeType, size })
         sendJson(res, 200, { media: entry })
+        return
+      }
+
+      if (pathname === '/api/media/chunk' && req.method === 'POST') {
+        const ws = resolveRequestWorkspace(req, url)
+        const uploadId = String(req.headers['x-upload-id'] || '').trim()
+        if (!/^[a-zA-Z0-9_-]{6,64}$/.test(uploadId)) {
+          sendJson(res, 400, { error: 'Invalid X-Upload-Id header' })
+          return
+        }
+        const chunkIndex = Number.parseInt(String(req.headers['x-chunk-index'] ?? '-1'), 10)
+        const totalChunks = Number.parseInt(String(req.headers['x-total-chunks'] ?? '0'), 10)
+        if (!Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 256 || chunkIndex < 0 || chunkIndex >= totalChunks) {
+          sendJson(res, 400, { error: 'Invalid chunk index or total chunks' })
+          return
+        }
+        const rawName = String(req.headers['x-filename'] || `media-${Date.now()}.bin`)
+        const mimeType = String(req.headers['x-mime-type'] || 'application/octet-stream')
+        const partPath = safeResolve(ws.mediaDir, `.tmp-${uploadId}-c${chunkIndex}`)
+        const { size } = await streamBodyToFile(req, partPath)
+        if (size === 0) {
+          safeUnlink(partPath)
+          sendJson(res, 400, { error: 'Uploaded chunk is empty' })
+          return
+        }
+
+        const expectedParts = Array.from({ length: totalChunks }, (_, idx) =>
+          safeResolve(ws.mediaDir, `.tmp-${uploadId}-c${idx}`)
+        )
+        const allPresent = expectedParts.every((p) => fs.existsSync(p))
+        if (!allPresent) {
+          sendJson(res, 200, { complete: false, receivedChunk: chunkIndex, totalChunks })
+          return
+        }
+
+        const { id, storedName, dest } = makeStoredMediaTarget(ws, rawName)
+        try {
+          const { size: totalSize } = await streamConcatFiles(expectedParts, dest)
+          for (const p of expectedParts) safeUnlink(p)
+          const entry = persistMediaEntry(ws, { id, rawName, storedName, mimeType, size: totalSize })
+          sendJson(res, 200, { complete: true, media: entry })
+        } catch (err) {
+          for (const p of expectedParts) safeUnlink(p)
+          safeUnlink(dest)
+          throw err
+        }
         return
       }
 
@@ -851,15 +995,15 @@ export function createCapCutServer(options = {}) {
 
       if (pathname === '/api/export/upload-audio' && req.method === 'POST') {
         const ws = resolveRequestWorkspace(req, url)
-        const buf = await readBinaryBody(req)
-        if (buf.length === 0) {
-          sendJson(res, 400, { error: 'Uploaded audio file is empty' })
-          return
-        }
         const id = crypto.randomBytes(6).toString('hex')
         const audioName = `tmp-audio-${id}.wav`
         const audioPath = safeResolve(ws.exportsDir, audioName)
-        fs.writeFileSync(audioPath, buf)
+        const { size } = await streamBodyToFile(req, audioPath)
+        if (size === 0) {
+          safeUnlink(audioPath)
+          sendJson(res, 400, { error: 'Uploaded audio file is empty' })
+          return
+        }
         sendJson(res, 200, { audioFile: audioName })
         return
       }
@@ -880,15 +1024,15 @@ export function createCapCutServer(options = {}) {
         const audioHeader = req.headers['x-audio-file'] ? String(req.headers['x-audio-file']) : ''
         const audioFile = audioHeader ? safeResolve(ws.exportsDir, audioHeader) : null
 
-        const buf = await readBinaryBody(req)
-        if (buf.length === 0) {
-          sendJson(res, 400, { error: 'Export source payload is empty' })
-          return
-        }
         const id = crypto.randomBytes(5).toString('hex')
         const inputExt = inputType.includes('wav') ? 'wav' : 'webm'
         const inputFile = safeResolve(ws.exportsDir, `${id}-src.${inputExt}`)
-        fs.writeFileSync(inputFile, buf)
+        const { size } = await streamBodyToFile(req, inputFile)
+        if (size === 0) {
+          safeUnlink(inputFile)
+          sendJson(res, 400, { error: 'Export source payload is empty' })
+          return
+        }
 
         const outExt = ['mp4', 'mov', 'webm', 'gif', 'mp3', 'wav'].includes(format) ? format : 'mp4'
         const outName = `${path.basename(rawName, path.extname(rawName))}-${id}.${outExt}`

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { clearAudioBufferCache, decodeAudioFromSrc } from './audioEngine'
+import { clearLocalMediaBlobAliases, registerLocalMediaBlobUrl, resolveFastMediaSrc } from './db'
 import {
   ANIMATION_PRESETS,
   CONCAT_EFFECTS,
@@ -727,5 +729,42 @@ describe('CapCut Web Plan Fixtures (F0–F5), Migration, Junction Transitions & 
     expect(relinked.tracks[0].clips[0].src).toBe('/api/media/recovered.mp4')
     expect(relinked.tracks[0].clips[0].duration).toBe(4)
     expect(relinked.tracks[0].clips[0].transitionIn?.id).toBe('capcut.cross-dissolve')
+  })
+
+  it('resolves local blob aliases before remote URLs and caches decoded AudioBuffer across calls', async () => {
+    clearLocalMediaBlobAliases()
+    clearAudioBufferCache()
+
+    registerLocalMediaBlobUrl('/api/media/demo-video.mp4', 'blob:fast-local-video')
+    expect(resolveFastMediaSrc('/api/media/demo-video.mp4')).toBe('blob:fast-local-video')
+    expect(resolveFastMediaSrc('/api/media/uncached.mp4')).toBe('/api/media/uncached.mp4')
+
+    const fakeBuffer = { duration: 2, sampleRate: 44100, getChannelData: () => new Float32Array(100) } as unknown as AudioBuffer
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      headers: { get: () => '128' },
+      arrayBuffer: async () => new ArrayBuffer(128),
+    }))
+    class FakeAudioCtx {
+      decodeAudioData = vi.fn(async () => fakeBuffer)
+      close = vi.fn(async () => {})
+    }
+
+    vi.stubGlobal('fetch', fetchMock)
+    const prevAudioCtx = window.AudioContext
+    ;(window as unknown as { AudioContext: unknown }).AudioContext = FakeAudioCtx
+    try {
+      const first = await decodeAudioFromSrc('/api/media/demo-video.mp4')
+      const second = await decodeAudioFromSrc('blob:fast-local-video')
+      expect(first).toBe(fakeBuffer)
+      expect(second).toBe(fakeBuffer)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(fetchMock).toHaveBeenCalledWith('blob:fast-local-video', undefined)
+    } finally {
+      ;(window as unknown as { AudioContext: unknown }).AudioContext = prevAudioCtx
+      vi.unstubAllGlobals()
+      clearLocalMediaBlobAliases()
+      clearAudioBufferCache()
+    }
   })
 })

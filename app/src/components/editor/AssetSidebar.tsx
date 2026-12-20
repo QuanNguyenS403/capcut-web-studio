@@ -837,6 +837,24 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                                 Đang đọc...
                               </span>
                             )}
+                            {asset.status === 'ready' && asset.uploadStatus === 'uploading' && (
+                              <span
+                                title="Đang đồng bộ lên máy chủ ở chế độ nền — bạn vẫn có thể chỉnh sửa ngay"
+                                className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[#5ce8ee] text-[9px] font-semibold"
+                              >
+                                {typeof asset.uploadProgress === 'number' && asset.uploadProgress > 0
+                                  ? `Đồng bộ ${asset.uploadProgress}%`
+                                  : 'Đồng bộ...'}
+                              </span>
+                            )}
+                            {asset.status === 'ready' && asset.uploadStatus === 'local-only' && (
+                              <span
+                                title="Đang dùng bộ nhớ tạm trình duyệt để chỉnh sửa tức thì"
+                                className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-zinc-200 text-[9px]"
+                              >
+                                Cục bộ
+                              </span>
+                            )}
                             {isError && (
                               <span className="absolute inset-0 bg-rose-950/80 text-rose-200 text-[10px] flex flex-col items-center justify-center p-1 text-center gap-1">
                                 <span>{asset.errorMessage || 'Lỗi nguồn'}</span>

@@ -375,4 +375,48 @@ describe('CapCut Local Sandbox Server', () => {
     })
     assert.equal(badProjId.status, 400)
   })
+
+  it('assembles multi-chunk media uploads via streaming and serves exact bytes', async () => {
+    const part0 = Buffer.from('CHUNK-ALPHA-0001-')
+    const part1 = Buffer.from('CHUNK-BETA-0002-')
+    const part2 = Buffer.from('CHUNK-GAMMA-0003')
+    const expected = Buffer.concat([part0, part1, part2])
+    const uploadId = 'testupload_chunk_01'
+
+    const parts = [part0, part1, part2]
+    let assembledMedia = null
+    for (let i = 0; i < parts.length; i++) {
+      const res = await fetch(`${baseUrl}/api/media/chunk`, {
+        method: 'POST',
+        headers: {
+          'X-Upload-Id': uploadId,
+          'X-Chunk-Index': String(i),
+          'X-Total-Chunks': String(parts.length),
+          'X-Filename': 'chunked-video.mp4',
+          'X-Mime-Type': 'video/mp4',
+        },
+        body: parts[i],
+      })
+      assert.equal(res.status, 200)
+      const json = await res.json()
+      if (i < parts.length - 1) {
+        assert.equal(json.complete, false)
+        assert.equal(json.receivedChunk, i)
+      } else {
+        assert.equal(json.complete, true)
+        assembledMedia = json.media
+      }
+    }
+
+    assert.ok(assembledMedia?.url)
+    assert.equal(assembledMedia.size, expected.length)
+
+    const downloaded = Buffer.from(await (await fetch(`${baseUrl}${assembledMedia.url}`)).arrayBuffer())
+    assert.deepEqual(downloaded, expected)
+
+    // Temp chunk files must be cleaned up after assembly
+    const mediaDir = path.join(tmpDir, 'media')
+    const leftovers = fs.readdirSync(mediaDir).filter((f) => f.includes(uploadId))
+    assert.equal(leftovers.length, 0)
+  })
 })
