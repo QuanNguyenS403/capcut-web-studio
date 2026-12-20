@@ -393,25 +393,34 @@ export function App() {
   }, [saveStatus])
 
   // On narrow desktops (<1180px), keep stage roomy when opening left vs right drawer
+  // On mobile (<768px), open the mobile bottom sheets instead of hidden desktop drawers
   const handleToggleAssetDrawer = useCallback(
     (open: boolean) => {
+      if (isMobile) {
+        setMobileSheet(open ? 'assets' : null)
+        return
+      }
       setAssetDrawerOpen(open)
       if (open && isNarrowDesktop) {
         setInspectorGroup(null)
       }
     },
-    [isNarrowDesktop]
+    [isMobile, isNarrowDesktop]
   )
 
   const handleChangeInspectorGroup = useCallback(
     (group: CapCutPropertyGroup | null) => {
       setInspectorGroup(group)
       if (group !== 'smart') setCompareRetouchOriginal(false)
+      if (isMobile && group) {
+        setMobileSheet('edit')
+        return
+      }
       if (group && isNarrowDesktop) {
         setAssetDrawerOpen(false)
       }
     },
-    [isNarrowDesktop]
+    [isMobile, isNarrowDesktop]
   )
 
   const commitProject = useCallback((nextOrUpdater: Project | ((prev: Project) => Project)) => {
@@ -1146,8 +1155,40 @@ export function App() {
       const tracks = hasTrack ? prev.tracks : [...prev.tracks, track!]
       const nextOriginalW = isProjectEmpty && asset.width ? asset.width : prev.originalWidth
       const nextOriginalH = isProjectEmpty && asset.height ? asset.height : prev.originalHeight
+
+      // Auto-adapt blank default project canvas to the first video/photo's aspect ratio (CapCut parity)
+      let nextRatioPatch: Partial<Project> = {}
+      if (
+        isProjectEmpty &&
+        prev.aspectRatio === '16:9' &&
+        (asset.kind === 'video' || asset.kind === 'image') &&
+        asset.width &&
+        asset.height
+      ) {
+        const srcAr = asset.width / Math.max(1, asset.height)
+        if (Math.abs(srcAr - 16 / 9) > 0.12) {
+          const candidates: AspectRatio[] = ['9:16', '3:4', '4:5', '1:1', '4:3', '16:9', '21:9']
+          let best: AspectRatio = 'original'
+          let bestDiff = 0.08
+          for (const r of candidates) {
+            const dim = ASPECT_RATIOS[r]
+            const diff = Math.abs(dim.width / dim.height - srcAr)
+            if (diff < bestDiff) {
+              bestDiff = diff
+              best = r
+            }
+          }
+          if (best === 'original') {
+            nextRatioPatch = { aspectRatio: 'original', width: asset.width, height: asset.height }
+          } else {
+            nextRatioPatch = { aspectRatio: best, width: ASPECT_RATIOS[best].width, height: ASPECT_RATIOS[best].height }
+          }
+        }
+      }
+
       return {
         ...prev,
+        ...nextRatioPatch,
         originalWidth: nextOriginalW,
         originalHeight: nextOriginalH,
         media:
@@ -2365,7 +2406,7 @@ export function App() {
       style={{ backgroundColor: 'var(--cc-stage-bg)', color: 'var(--cc-text-primary)' }}
       className={`${rootThemeClass} h-[100dvh] w-screen flex overflow-hidden`}
     >
-      <Toaster theme={uiPrefs.theme === 'dark' ? 'dark' : 'light'} position="top-center" richColors />
+      <Toaster theme={uiPrefs.theme === 'dark' ? 'dark' : 'light'} position="top-center" offset={isMobile ? 60 : undefined} richColors />
 
       {/* Column 1: Left Vertical Rail (x = 0..76, full height) */}
       {!isMobile && (

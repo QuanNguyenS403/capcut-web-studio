@@ -237,6 +237,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           if (!resolved.startsWith('blob:')) v.crossOrigin = 'anonymous'
           v.preload = 'auto'
           v.playsInline = true
+          v.setAttribute('playsinline', '')
+          v.setAttribute('webkit-playsinline', '')
           v.addEventListener('loadedmetadata', notifyVideoMeta)
           v.addEventListener('durationchange', notifyVideoMeta)
           v.addEventListener('loadeddata', redrawNow)
@@ -285,7 +287,16 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         }
       }
     }
-  }, [project.tracks, mediaCache])
+    for (const m of project.media) {
+      if (m.thumbnail && !mediaCache.images.has(m.thumbnail)) {
+        const tImg = new Image()
+        if (!m.thumbnail.startsWith('blob:') && !m.thumbnail.startsWith('data:')) tImg.crossOrigin = 'anonymous'
+        tImg.src = m.thumbnail
+        tImg.onload = redrawNow
+        mediaCache.images.set(m.thumbnail, tImg)
+      }
+    }
+  }, [project.tracks, project.media, mediaCache])
 
   // Sync media elements & draw current frame
   useEffect(() => {
@@ -304,7 +315,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             v.volume = Math.max(0, Math.min(1, effVol / 100))
             v.playbackRate = getEffectiveAudioRate(clip)
             if (active) {
-              if (Math.abs(v.currentTime - targetSrcTime) > (isPlaying ? 0.25 : 0.04)) {
+              if (!v.seeking && Math.abs(v.currentTime - targetSrcTime) > (isPlaying ? 0.45 : 0.04)) {
                 try { v.currentTime = targetSrcTime } catch {}
               }
               if (isPlaying && v.paused) v.play()?.catch?.(() => {})
@@ -514,9 +525,10 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     containerRef.current?.requestFullscreen?.().catch(() => {})
   }
 
-  // Compute proportional frame display size inside stage (24px margin top/bottom in fit mode)
-  const availW = Math.max(180, stageSize.w - 48)
-  const availH = Math.max(180, stageSize.h - 48)
+  // Compute proportional frame display size strictly fitting inside stage (never stretches on small mobile stages)
+  const stagePad = stageSize.w < 520 ? 16 : 48
+  const availW = Math.max(40, stageSize.w - stagePad)
+  const availH = Math.max(40, stageSize.h - stagePad)
   const aspect = project.width / Math.max(1, project.height)
   let fitW = availH * aspect
   let fitH = availH
@@ -525,8 +537,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     fitH = availW / aspect
   }
   const zoomMul = zoom === '50%' ? 0.5 : zoom === '100%' ? 1 : zoom === '150%' ? 1.5 : zoom === '200%' ? 2 : 1
-  const displayW = zoom === 'fit' ? Math.round(fitW) : Math.round(fitW * zoomMul)
-  const displayH = zoom === 'fit' ? Math.round(fitH) : Math.round(fitH * zoomMul)
+  const displayW = Math.max(1, zoom === 'fit' ? Math.round(fitW) : Math.round(fitW * zoomMul))
+  const displayH = Math.max(1, zoom === 'fit' ? Math.round(fitH) : Math.round(fitH * zoomMul))
 
   // Compute floating toolbar position above selected visual clip
   const showFloatingBar =
@@ -719,7 +731,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       <div
         ref={stageRef}
         data-testid="preview-stage"
-        className={`flex-1 min-h-0 flex items-center justify-center p-6 overflow-hidden relative ${
+        className={`flex-1 min-h-0 flex items-center justify-center p-2 sm:p-6 relative ${
+          zoom === 'fit' ? 'overflow-hidden' : 'overflow-auto'
+        } ${
           canvasTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : ''
         }`}
         onClick={(e) => {
@@ -744,15 +758,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             style={{
               width: `${displayW}px`,
               height: `${displayH}px`,
-              maxWidth: zoom === 'fit' ? '100%' : undefined,
-              maxHeight: zoom === 'fit' ? '100%' : undefined,
+              aspectRatio: `${project.width} / ${project.height}`,
             }}
             className={`block bg-black touch-none ${
               canvasTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'
             }`}
           />
 
-          {/* Floating Context Action Bar above selected object (Section 2.2) */}
+          {/* Floating Context Action Bar above selected object (Desktop / Tablet, hidden on small mobile to avoid overlapping video) */}
           {showFloatingBar && selectedClip && (
             <div
               style={{
@@ -764,7 +777,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                 color: 'var(--cc-text-primary)',
               }}
               onClick={(e) => e.stopPropagation()}
-              className="absolute z-20 px-1.5 py-1 rounded-xl border shadow-lg flex items-center gap-0.5 text-[11px] whitespace-nowrap"
+              className="hidden sm:flex absolute z-20 px-1.5 py-1 rounded-xl border shadow-lg items-center gap-0.5 text-[11px] whitespace-nowrap max-w-[calc(100vw-24px)]"
             >
               {onOpenAiGroup && (
                 <button

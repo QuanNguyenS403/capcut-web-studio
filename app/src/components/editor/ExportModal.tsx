@@ -511,7 +511,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
 
           {!isLegacy && (
-            <div className="p-2.5 rounded-xl border flex items-center justify-between text-[11px]" style={{ backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}>
+            <div className="p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]" style={{ backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}>
               <span>Nơi lưu: {ffmpegAvailable ? 'Máy chủ cục bộ & Thiết bị' : 'Thiết bị (Trình duyệt)'}</span>
               <span className="font-mono">Ước tính ~{estMb} MB · {duration.toFixed(1)}s</span>
             </div>

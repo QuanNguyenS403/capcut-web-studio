@@ -3,6 +3,7 @@ import {
   applyAiRemixToImageData,
   applyAiRemoveToImageData,
   applyVideoQualityToImageData,
+  computeClipVisualDimensions,
 } from './compositor'
 import {
   createBlankProject,
@@ -186,5 +187,20 @@ describe('CapCut Bar Tools & Effects Parity', () => {
     applyEyeContactAndExpression(imgFace, 64, 64, clip, faces, 0.5)
     const eyeAfter = imgFace.data[(Math.round(faces[0].leftEye.y) * 64 + Math.round(faces[0].leftEye.x)) * 4]
     expect(eyeAfter).toBeLessThanOrEqual(eyeBefore)
+  })
+
+  it('preserves exact source aspect ratio when cropping without horizontal or vertical stretching', () => {
+    const dims = computeClipVisualDimensions(1080, 1920, 1080, 1920, {
+      cropLeft: 30,
+      cropRight: 0,
+      cropTop: 0,
+      cropBottom: 0,
+    })
+    expect(dims.sx).toBeCloseTo(324)
+    expect(dims.sw).toBeCloseTo(756)
+    expect(dims.sh).toBeCloseTo(1920)
+    expect(dims.drawW / dims.drawH).toBeCloseTo(dims.sw / dims.sh, 5)
+    expect(dims.drawW).toBeCloseTo(756)
+    expect(dims.drawH).toBeCloseTo(1920)
   })
 })

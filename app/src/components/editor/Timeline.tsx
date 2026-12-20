@@ -34,6 +34,7 @@ import {
 } from 'lucide-react'
 import type { CatalogEffect } from '../../engine/catalog'
 import { getCommandTooltip } from '../../engine/commands'
+import { resolveFastMediaSrc } from '../../engine/db'
 import { findTrackJunctions } from '../../engine/projectUtils'
 import type { Clip, Project, TimelineTransition, Track, TrackType, UiPreferences } from '../../types/editor'
 import { formatShortTime, formatTimecode } from './PreviewCanvas'
@@ -175,56 +176,70 @@ const AudioWaveformCanvas: React.FC<{ waveform: number[]; width: number }> = ({ 
   )
 }
 
-const filmstripCache = new Map<string, string[]>()
+const filmstripCache = new Map<string, { frames: string[]; aspectRatio: number }>()
 
 const VideoFilmstrip: React.FC<{ clip: Clip; width: number; isLegacy: boolean }> = ({ clip, width, isLegacy }) => {
-  const [frames, setFrames] = useState<string[]>(() => (clip.src ? filmstripCache.get(clip.src) || [] : []))
+  const fastSrc = clip.src ? resolveFastMediaSrc(clip.src) : ''
+  const [strip, setStrip] = useState<{ frames: string[]; aspectRatio: number }>(
+    () => (fastSrc ? filmstripCache.get(fastSrc) : undefined) || (clip.src ? filmstripCache.get(clip.src) : undefined) || { frames: [], aspectRatio: 1 }
+  )
 
   useEffect(() => {
     if (clip.kind !== 'video' || !clip.src) return
-    if (filmstripCache.has(clip.src)) {
-      setFrames(filmstripCache.get(clip.src)!)
+    const cached = filmstripCache.get(fastSrc) || filmstripCache.get(clip.src)
+    if (cached && cached.frames.length > 0) {
+      setStrip(cached)
       return
     }
     let cancelled = false
     const video = document.createElement('video')
-    video.src = clip.src
-    video.crossOrigin = 'anonymous'
+    video.src = fastSrc || clip.src
+    if (!(fastSrc || clip.src).startsWith('blob:') && !(fastSrc || clip.src).startsWith('data:')) {
+      video.crossOrigin = 'anonymous'
+    }
     video.muted = true
+    video.playsInline = true
     video.preload = 'auto'
 
     const capture = async () => {
       if (cancelled || !video.videoWidth || !video.videoHeight) return
-      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : clip.duration
-      const count = 6
+      const ar = video.videoWidth / Math.max(1, video.videoHeight)
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Math.max(1, clip.duration)
+      const sampleStart = Math.min(Math.max(0, dur - 0.5), Math.max(0, clip.sourceStart || 0))
+      const sampleSpan = Math.max(0.4, Math.min(dur - sampleStart, clip.duration || dur))
+      const count = 8
       const canvas = document.createElement('canvas')
-      canvas.width = 64
-      canvas.height = 36
+      const ch = 48
+      const cw = Math.max(24, Math.min(96, Math.round(ch * ar)))
+      canvas.width = cw
+      canvas.height = ch
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       const out: string[] = []
       for (let i = 0; i < count; i++) {
         if (cancelled) return
-        const t = Math.min(dur - 0.05, Math.max(0, (i / count) * dur))
+        const t = Math.min(dur - 0.05, Math.max(0, sampleStart + (i / count) * sampleSpan))
         await new Promise<void>((resolve) => {
           const done = () => {
             video.removeEventListener('seeked', done)
             resolve()
           }
           video.addEventListener('seeked', done, { once: true })
-          setTimeout(done, 120)
+          setTimeout(done, 320)
           try { video.currentTime = t } catch { done() }
         })
-        ctx.drawImage(video, 0, 0, 64, 36)
+        ctx.drawImage(video, 0, 0, cw, ch)
         try {
-          out.push(canvas.toDataURL('image/jpeg', 0.5))
+          out.push(canvas.toDataURL('image/jpeg', 0.55))
         } catch {
           break
         }
       }
       if (!cancelled && out.length > 0) {
-        filmstripCache.set(clip.src!, out)
-        setFrames(out)
+        const entry = { frames: out, aspectRatio: ar }
+        filmstripCache.set(fastSrc || clip.src!, entry)
+        if (clip.src) filmstripCache.set(clip.src, entry)
+        setStrip(entry)
       }
     }
 
@@ -235,25 +250,38 @@ const VideoFilmstrip: React.FC<{ clip: Clip; width: number; isLegacy: boolean }>
       video.removeAttribute('src')
       video.load()
     }
-  }, [clip.kind, clip.src, clip.duration])
+  }, [clip.kind, clip.src, fastSrc])
 
   if (clip.kind === 'image' && clip.src) {
-    const tiles = Math.max(1, Math.min(10, Math.floor(width / 44)))
+    const imgSrc = fastSrc || clip.src
+    const tileW = 42
+    const tiles = Math.max(1, Math.min(32, Math.ceil(width / tileW)))
     return (
-      <div className={`absolute inset-0 flex pointer-events-none overflow-hidden ${isLegacy ? 'opacity-35' : 'opacity-85'}`}>
+      <div className={`absolute inset-0 flex flex-nowrap pointer-events-none overflow-hidden ${isLegacy ? 'opacity-35' : 'opacity-85'}`}>
         {Array.from({ length: tiles }).map((_, idx) => (
-          <img key={idx} src={clip.src} alt="" className="h-full flex-1 object-cover border-r border-black/20 last:border-r-0" />
+          <img key={idx} src={imgSrc} alt="" style={{ width: tileW }} className="h-full shrink-0 object-cover border-r border-black/20 last:border-r-0" />
         ))}
       </div>
     )
   }
 
-  if (frames.length > 0) {
+  if (strip.frames.length > 0) {
+    const tileW = Math.max(28, Math.min(68, Math.round(44 * Math.max(0.56, Math.min(1.78, strip.aspectRatio)))))
+    const tileCount = Math.max(1, Math.min(36, Math.ceil(width / tileW)))
     return (
-      <div className={`absolute inset-0 flex pointer-events-none overflow-hidden ${isLegacy ? 'opacity-45' : 'opacity-85'}`}>
-        {frames.map((url, idx) => (
-          <img key={idx} src={url} alt="" className="h-full flex-1 object-cover border-r border-black/20 last:border-r-0" />
-        ))}
+      <div className={`absolute inset-0 flex flex-nowrap pointer-events-none overflow-hidden ${isLegacy ? 'opacity-45' : 'opacity-85'}`}>
+        {Array.from({ length: tileCount }).map((_, idx) => {
+          const frameIdx = Math.min(strip.frames.length - 1, Math.floor((idx / tileCount) * strip.frames.length))
+          return (
+            <img
+              key={idx}
+              src={strip.frames[frameIdx]}
+              alt=""
+              style={{ width: tileW }}
+              className="h-full shrink-0 object-cover border-r border-black/20 last:border-r-0"
+            />
+          )
+        })}
       </div>
     )
   }
@@ -328,6 +356,9 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const headersScrollRef = useRef<HTMLDivElement>(null)
+  const clipBarRef = useRef<HTMLDivElement>(null)
+  const barDragRef = useRef<{ startX: number; origScroll: number; moved: boolean } | null>(null)
+  const suppressBarClickRef = useRef(false)
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null)
   const suppressNextClickRef = useRef(false)
@@ -338,6 +369,8 @@ export const Timeline: React.FC<TimelineProps> = ({
     origStart: number
     origDur: number
     origSourceStart: number
+    isTouch?: boolean
+    activated?: boolean
     recordedUndo?: boolean
   } | null>(null)
 
@@ -348,6 +381,11 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
     longPressStartRef.current = null
   }
+
+  const isTouchPointerEvent = (pointerType?: string) =>
+    pointerType === 'touch' ||
+    pointerType === 'pen' ||
+    (pointerType !== 'mouse' && typeof window !== 'undefined' && window.innerWidth < 768)
 
   const selectedClip = project.tracks.flatMap((t) => t.clips).find((c) => c.id === selectedClipId) || null
   const selectedMedia = selectedClip?.mediaId ? project.media.find((m) => m.id === selectedClip.mediaId) : undefined
@@ -408,27 +446,45 @@ export const Timeline: React.FC<TimelineProps> = ({
       return
     }
     if (!st.clip) return
+    const moveThreshold = st.isTouch ? 6 : 3
+    if (!st.activated) {
+      if (Math.abs(e.clientX - st.startX) < moveThreshold) return
+      st.activated = true
+    }
     const dt = (e.clientX - st.startX) / pxPerSec
-    if (!st.recordedUndo && Math.abs(e.clientX - st.startX) >= 2) {
+    if (!st.recordedUndo) {
       st.recordedUndo = true
       onBeginUndoStep()
     }
+    const rate = Math.max(0.1, st.clip.speed?.rate || 1)
+    const hasVerifiedSrcBound =
+      (st.clip.kind === 'video' || st.clip.kind === 'audio') &&
+      st.clip.durationVerified !== false &&
+      typeof st.clip.sourceDuration === 'number' &&
+      st.clip.sourceDuration > 0
+    const maxSrcDur = hasVerifiedSrcBound
+      ? Math.max(st.clip.sourceDuration!, st.origSourceStart + st.origDur * rate)
+      : Number.POSITIVE_INFINITY
+
     if (st.mode === 'move') {
       const nextStart = snapTime(Math.max(0, st.origStart + dt), st.clip.id)
       onMoveOrTrimClip(st.clip.id, nextStart, st.origDur)
     } else if (st.mode === 'trim-left') {
       const maxShift = st.origDur - 0.2
-      const delta = Math.min(maxShift, Math.max(-st.origStart, dt))
+      const minDeltaFromSource = hasVerifiedSrcBound ? -st.origSourceStart / rate : -st.origStart
+      const delta = Math.min(maxShift, Math.max(Math.max(-st.origStart, minDeltaFromSource), dt))
       const nextStart = snapTime(st.origStart + delta, st.clip.id)
       const appliedShift = nextStart - st.origStart
       const nextDur = Math.max(0.2, st.origStart + st.origDur - nextStart)
-      const rate = st.clip.speed?.rate || 1
       const nextSourceStart = Math.max(0, Number((st.origSourceStart + appliedShift * rate).toFixed(3)))
       onMoveOrTrimClip(st.clip.id, nextStart, Number(nextDur.toFixed(3)), nextSourceStart)
     } else if (st.mode === 'trim-right') {
+      const maxDurAllowed = hasVerifiedSrcBound
+        ? Math.max(0.2, (maxSrcDur - st.origSourceStart) / rate)
+        : Number.POSITIVE_INFINITY
       const rawEnd = Math.max(st.origStart + 0.2, st.origStart + st.origDur + dt)
       const snappedEnd = snapTime(rawEnd, st.clip.id)
-      const nextDur = Math.max(0.2, snappedEnd - st.origStart)
+      const nextDur = Math.min(maxDurAllowed, Math.max(0.2, snappedEnd - st.origStart))
       onMoveOrTrimClip(st.clip.id, st.origStart, Number(nextDur.toFixed(3)))
     }
   }
@@ -625,10 +681,10 @@ export const Timeline: React.FC<TimelineProps> = ({
       {/* Row 3: Transport & Selection Action Bar (h-[49px], Section 2.1, G06, G08) */}
       <div
         style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
-        className="h-[49px] shrink-0 px-3 border-b flex items-center justify-between gap-2"
+        className="h-[49px] shrink-0 px-2 sm:px-3 border-b flex items-center justify-between gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar"
       >
         {/* Left: Contextual Selection Commands (G08) */}
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
             type="button"
             onClick={onSplitClip}
@@ -647,7 +703,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             disabled={!selectedClipId}
             title="Xóa bên trái đầu phát"
             aria-label="Xóa bên trái"
-            className="cursor-pointer disabled:opacity-35 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+            className="hidden sm:inline-flex cursor-pointer disabled:opacity-35 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
           >
             <ArrowLeftToLine className="w-3.5 h-3.5" />
           </button>
@@ -657,7 +713,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             disabled={!selectedClipId}
             title="Xóa bên phải đầu phát"
             aria-label="Xóa bên phải"
-            className="cursor-pointer disabled:opacity-35 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+            className="hidden sm:inline-flex cursor-pointer disabled:opacity-35 p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
           >
             <ArrowRightToLine className="w-3.5 h-3.5" />
           </button>
@@ -692,8 +748,14 @@ export const Timeline: React.FC<TimelineProps> = ({
                   borderColor: 'var(--cc-border)',
                   color: 'var(--cc-text-primary)',
                 }}
-                className="absolute left-0 bottom-full mb-1.5 w-56 rounded-xl border shadow-2xl p-1.5 text-xs z-50"
+                className="fixed sm:absolute left-2 sm:left-0 bottom-52 sm:bottom-full mb-1.5 w-56 rounded-xl border shadow-2xl p-1.5 text-xs z-50"
               >
+                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onDeleteLeft() }} className="sm:hidden cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                  <ArrowLeftToLine className="w-3.5 h-3.5" /> Xóa bên trái đầu phát
+                </button>
+                <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onDeleteRight() }} className="sm:hidden cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
+                  <ArrowRightToLine className="w-3.5 h-3.5" /> Xóa bên phải đầu phát
+                </button>
                 <button disabled={!selectedClipId} onClick={() => { setMoreActionsOpen(false); onDuplicateClip() }} className="cursor-pointer disabled:opacity-35 w-full px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-left flex items-center gap-2">
                   <Copy className="w-3.5 h-3.5" /> Nhân đôi
                 </button>
@@ -729,7 +791,7 @@ export const Timeline: React.FC<TimelineProps> = ({
         </div>
 
         {/* Center: Compact Play/Pause + Timecode (00:00:00 | 00:05:00, Section 4.3 & G06) */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {onTogglePlay && (
             <button
               type="button"
@@ -742,17 +804,17 @@ export const Timeline: React.FC<TimelineProps> = ({
             </button>
           )}
           <div
-            className="font-mono tabular-nums text-[12px] font-medium whitespace-nowrap"
+            className="font-mono tabular-nums text-[11px] sm:text-[12px] font-medium whitespace-nowrap"
             title={`Chi tiết: ${formatTimecode(currentTime, project.fps)} / ${formatTimecode(duration, project.fps)}`}
           >
             <span>{formatShortTime(currentTime)}</span>
-            <span className="mx-1.5 opacity-40">|</span>
+            <span className="mx-1 sm:mx-1.5 opacity-40">|</span>
             <span className="opacity-65">{formatShortTime(duration)}</span>
           </div>
         </div>
 
         {/* Right: Timeline Controls (Snap, Magnet, Marker, Add Track, Zoom) */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onAddMarker}
@@ -772,7 +834,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               backgroundColor: snapEnabled ? 'rgba(0,196,204,0.14)' : 'var(--cc-surface-muted)',
               borderColor: snapEnabled ? 'var(--cc-accent)' : 'var(--cc-border)',
             }}
-            className={`cursor-pointer px-2 py-1 rounded-lg text-[11px] font-medium border flex items-center gap-1 ${
+            className={`cursor-pointer px-1.5 sm:px-2 py-1 rounded-lg text-[11px] font-medium border flex items-center gap-1 ${
               snapEnabled ? 'text-[#00A8B0]' : 'opacity-70'
             }`}
           >
@@ -835,7 +897,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1 pl-1">
+          <div className="flex items-center gap-0.5 sm:gap-1 pl-0.5 sm:pl-1">
             <button type="button" aria-label="Thu nhỏ timeline" onClick={() => setPxPerSec((z) => Math.max(1, z - 14))} className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-75">
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -846,7 +908,7 @@ export const Timeline: React.FC<TimelineProps> = ({
               max={180}
               value={pxPerSec}
               onChange={(e) => setPxPerSec(Number(e.target.value))}
-              className="w-14 sm:w-20 accent-[#00C4CC] h-1 rounded cursor-pointer"
+              className="hidden sm:block w-14 sm:w-20 accent-[#00C4CC] h-1 rounded cursor-pointer"
             />
             <button type="button" aria-label="Phóng to timeline" onClick={() => setPxPerSec((z) => Math.min(180, z + 14))} className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-75">
               <ZoomIn className="w-3.5 h-3.5" />
@@ -861,10 +923,44 @@ export const Timeline: React.FC<TimelineProps> = ({
       {/* Row 3b: Scrollable Clip Edit Bar (parity with official CapCut Edit bar) */}
       {showClipBar && selectedClip && (
         <div
+          ref={clipBarRef}
           role="toolbar"
           aria-label="Thanh hiệu ứng clip"
           style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
-          className="h-[32px] shrink-0 px-2.5 border-b flex items-center gap-1 overflow-x-auto no-scrollbar"
+          onWheel={(e) => {
+            if (clipBarRef.current && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              clipBarRef.current.scrollLeft += e.deltaY
+            }
+          }}
+          onPointerDown={(e) => {
+            if (!clipBarRef.current) return
+            barDragRef.current = { startX: e.clientX, origScroll: clipBarRef.current.scrollLeft, moved: false }
+          }}
+          onPointerMove={(e) => {
+            const b = barDragRef.current
+            if (!b || !clipBarRef.current) return
+            const dx = e.clientX - b.startX
+            if (Math.abs(dx) > 6) {
+              b.moved = true
+              clipBarRef.current.scrollLeft = b.origScroll - dx
+            }
+          }}
+          onPointerUp={() => {
+            if (barDragRef.current?.moved) {
+              suppressBarClickRef.current = true
+              setTimeout(() => { suppressBarClickRef.current = false }, 50)
+            }
+            barDragRef.current = null
+          }}
+          onPointerCancel={() => { barDragRef.current = null }}
+          onClickCapture={(e) => {
+            if (suppressBarClickRef.current) {
+              e.stopPropagation()
+              e.preventDefault()
+              suppressBarClickRef.current = false
+            }
+          }}
+          className="h-[32px] shrink-0 px-2.5 border-b flex items-center gap-1 overflow-x-auto no-scrollbar touch-pan-x"
         >
           {CLIP_BAR_ITEMS.filter((item) => {
             const isVisual = selectedClip.kind === 'video' || selectedClip.kind === 'image' || selectedClip.kind === 'sticker' || selectedClip.kind === 'color'
@@ -912,10 +1008,10 @@ export const Timeline: React.FC<TimelineProps> = ({
 
       {/* Row 4: Content-Driven Track Rows (Section 2.1, G07) */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Track Headers (w-[110px], Section 2.1) */}
+        {/* Track Headers (w-[84px] sm:w-[110px], Section 2.1) */}
         <div
           style={{ borderColor: 'var(--cc-border)', backgroundColor: 'var(--cc-surface)' }}
-          className="w-[110px] shrink-0 border-r flex flex-col overflow-hidden"
+          className="w-[84px] sm:w-[110px] shrink-0 border-r flex flex-col overflow-hidden"
         >
           <div
             style={{ borderColor: 'var(--cc-border)' }}
@@ -946,9 +1042,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                     onClick={() => onToggleTrackProp(tr.id, 'muted')}
                     title={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
                     aria-label={tr.muted ? 'Bật tiếng hàng' : 'Tắt tiếng hàng'}
-                    className="cursor-pointer p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                    className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
                   >
-                    {tr.muted ? <VolumeX className="w-3 h-3 text-rose-500" /> : <Volume2 className="w-3 h-3 opacity-60" />}
+                    {tr.muted ? <VolumeX className="w-3.5 h-3.5 text-rose-500" /> : <Volume2 className="w-3.5 h-3.5 opacity-70" />}
                   </button>
                   {tr.type !== 'audio' && (
                     <button
@@ -956,9 +1052,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                       onClick={() => onToggleTrackProp(tr.id, 'hidden')}
                       title={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
                       aria-label={tr.hidden ? 'Hiện hàng' : 'Ẩn hàng'}
-                      className="cursor-pointer p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                      className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
                     >
-                      {tr.hidden ? <EyeOff className="w-3 h-3 text-amber-500" /> : <Eye className="w-3 h-3 opacity-60" />}
+                      {tr.hidden ? <EyeOff className="w-3.5 h-3.5 text-amber-500" /> : <Eye className="w-3.5 h-3.5 opacity-70" />}
                     </button>
                   )}
                   <button
@@ -966,9 +1062,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                     onClick={() => onToggleTrackProp(tr.id, 'locked')}
                     title={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
                     aria-label={tr.locked ? 'Mở khóa hàng' : 'Khóa hàng'}
-                    className="cursor-pointer p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10"
+                    className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10"
                   >
-                    {tr.locked ? <Lock className="w-3 h-3 text-amber-500" /> : <Unlock className="w-3 h-3 opacity-60" />}
+                    {tr.locked ? <Lock className="w-3.5 h-3.5 text-amber-500" /> : <Unlock className="w-3.5 h-3.5 opacity-70" />}
                   </button>
                 </div>
               </div>
@@ -1073,6 +1169,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                           e.stopPropagation()
                           onSelectClip(clip.id, e.shiftKey || e.ctrlKey || e.metaKey)
                           clearLongPress()
+                          const isTouchPointer = isTouchPointerEvent(e.pointerType)
                           if (e.pointerType !== 'mouse') {
                             const cx = e.clientX
                             const cy = e.clientY
@@ -1084,7 +1181,8 @@ export const Timeline: React.FC<TimelineProps> = ({
                               setContextMenu({ x: cx, y: cy, clip })
                             }, 480)
                           }
-                          if (tr.locked) return
+                          // On touchscreens (and unselected mobile clips), keep horizontal swipes free to scroll timeline instead of unintentionally moving/cutting clips
+                          if (tr.locked || isTouchPointer || (!selected && typeof window !== 'undefined' && window.innerWidth < 768)) return
                           try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
                           dragState.current = {
                             mode: 'move',
@@ -1093,9 +1191,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                             origStart: clip.start,
                             origDur: clip.duration,
                             origSourceStart: clip.sourceStart || 0,
+                            isTouch: false,
+                            activated: false,
                           }
                         }}
-                        className={`absolute top-1 bottom-1 rounded-[6px] border flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-none ${
+                        className={`absolute top-1 bottom-1 rounded-[6px] border flex items-center overflow-hidden cursor-grab active:cursor-grabbing touch-pan-x touch-pan-y ${
                           colorMap[tr.type]
                         } ${selected ? 'ring-2 ring-[#00C4CC] shadow-md z-10' : ''}`}
                       >
@@ -1106,10 +1206,12 @@ export const Timeline: React.FC<TimelineProps> = ({
                           <AudioWaveformCanvas waveform={clip.waveform} width={width} />
                         )}
 
-                        {/* Left Trim Handle */}
+                        {/* Left Trim Handle (only active when clip is selected so swipes never trim unintentionally) */}
                         <div
                           aria-label="Kéo mép trái"
                           onPointerDown={(e) => {
+                            if (!selected) return
+                            const isTouchPointer = isTouchPointerEvent(e.pointerType)
                             e.stopPropagation()
                             clearLongPress()
                             onSelectClip(clip.id)
@@ -1122,13 +1224,21 @@ export const Timeline: React.FC<TimelineProps> = ({
                               origStart: clip.start,
                               origDur: clip.duration,
                               origSourceStart: clip.sourceStart || 0,
+                              isTouch: isTouchPointer,
+                              activated: false,
                             }
                           }}
-                          className="absolute left-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-white/40 z-30 touch-none"
-                        />
+                          className={`absolute left-0 top-0 bottom-0 cursor-ew-resize z-30 flex items-center justify-center transition-colors ${
+                            selected
+                              ? 'w-3.5 sm:w-3 bg-[#00C4CC]/90 hover:bg-[#00E5FF] touch-none'
+                              : 'w-2.5 hover:bg-white/35 touch-pan-x'
+                          }`}
+                        >
+                          {selected && <span className="w-[2px] h-4 rounded-full bg-white shadow-sm pointer-events-none" />}
+                        </div>
 
                         {/* Compact non-obstructive clip label pill */}
-                        <span className="relative z-10 mx-1.5 px-1.5 py-0.5 rounded bg-black/55 text-[10px] font-medium text-white truncate max-w-[calc(100%-14px)] pointer-events-none">
+                        <span className={`relative z-10 px-1.5 py-0.5 rounded bg-black/55 text-[10px] font-medium text-white truncate max-w-[calc(100%-32px)] pointer-events-none ${selected ? 'mx-4' : 'mx-1.5'}`}>
                           {clip.muted && clip.kind === 'video' ? '🔇 ' : ''}
                           {clip.name}
                         </span>
@@ -1146,6 +1256,8 @@ export const Timeline: React.FC<TimelineProps> = ({
                         <div
                           aria-label="Kéo mép phải"
                           onPointerDown={(e) => {
+                            if (!selected) return
+                            const isTouchPointer = isTouchPointerEvent(e.pointerType)
                             e.stopPropagation()
                             clearLongPress()
                             onSelectClip(clip.id)
@@ -1158,10 +1270,18 @@ export const Timeline: React.FC<TimelineProps> = ({
                               origStart: clip.start,
                               origDur: clip.duration,
                               origSourceStart: clip.sourceStart || 0,
+                              isTouch: isTouchPointer,
+                              activated: false,
                             }
                           }}
-                          className="absolute right-0 top-0 bottom-0 w-2.5 cursor-ew-resize hover:bg-white/40 z-30 touch-none"
-                        />
+                          className={`absolute right-0 top-0 bottom-0 cursor-ew-resize z-30 flex items-center justify-center transition-colors ${
+                            selected
+                              ? 'w-3.5 sm:w-3 bg-[#00C4CC]/90 hover:bg-[#00E5FF] touch-none'
+                              : 'w-2.5 hover:bg-white/35 touch-pan-x'
+                          }`}
+                        >
+                          {selected && <span className="w-[2px] h-4 rounded-full bg-white shadow-sm pointer-events-none" />}
+                        </div>
                       </div>
                     )
                   })}
@@ -1224,12 +1344,23 @@ export const Timeline: React.FC<TimelineProps> = ({
               )
             })}
 
-            {/* Playhead Needle */}
+            {/* Playhead Needle + Grabbable CapCut Handle */}
             <div
               style={{ left: currentTime * pxPerSec }}
               className="absolute top-0 bottom-0 w-0.5 bg-[#00C4CC] pointer-events-none z-30"
             >
-              <div className="w-2.5 h-2.5 -ml-[4px] bg-[#00C4CC] rotate-45 rounded-[1px]" />
+              <div
+                aria-label="Đầu phát"
+                onPointerDown={(e) => {
+                  e.stopPropagation()
+                  dragState.current = { mode: 'scrub', startX: e.clientX, origStart: 0, origDur: 0, origSourceStart: 0 }
+                  try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch {}
+                  onSeek(timeFromClientX(e.clientX))
+                }}
+                className="pointer-events-auto touch-none cursor-ew-resize w-5 h-6 -ml-[9px] flex items-start justify-center pt-0.5"
+              >
+                <div className="w-3 h-3 bg-[#00C4CC] border border-white rounded-sm rotate-45 shadow" />
+              </div>
             </div>
           </div>
         </div>

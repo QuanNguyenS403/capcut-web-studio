@@ -211,8 +211,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           className="rounded-2xl border p-5 sm:p-6 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-6 shadow-sm"
         >
           <div className="space-y-3 max-w-md">
-            <h1 className="text-2xl font-bold tracking-tight">Bắt đầu dựng video</h1>
-            <p className="text-xs opacity-70 leading-relaxed">
+            <h1 className="text-2xl font-bold tracking-tight" style={{ color: 'var(--cc-text-primary)' }}>Bắt đầu dựng video</h1>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--cc-text-secondary)' }}>
               Tạo dự án trống để tự nhập tệp của bạn, hoặc mở dự án mẫu để thử nghiệm bố cục, hiệu ứng và xuất tệp cục bộ.
             </p>
             <div className="flex flex-wrap items-center gap-2">

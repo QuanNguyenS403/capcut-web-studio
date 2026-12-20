@@ -769,17 +769,11 @@ export function computeClipFrameGeometry(
     boxW = width
     boxH = height
   } else if ((clip.kind === 'video' || clip.kind === 'image') && clip.src) {
-    const el = clip.kind === 'video' ? cache.videos.get(clip.src) : cache.images.get(clip.src)
-    const ready =
-      clip.kind === 'video'
-        ? el && (el as HTMLVideoElement).readyState >= 2
-        : el && (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0
-    if (el && ready) {
-      const srcW = clip.kind === 'video' ? (el as HTMLVideoElement).videoWidth : (el as HTMLImageElement).naturalWidth
-      const srcH = clip.kind === 'video' ? (el as HTMLVideoElement).videoHeight : (el as HTMLImageElement).naturalHeight
-      const fit = Math.min(width / Math.max(1, srcW), height / Math.max(1, srcH))
-      boxW = srcW * fit
-      boxH = srcH * fit
+    const resolved = resolveVisualDrawable(clip, project, cache)
+    if (resolved) {
+      const { drawW, drawH } = computeClipVisualDimensions(resolved.srcW, resolved.srcH, width, height, clip)
+      boxW = drawW
+      boxH = drawH
       boxLeft = -boxW / 2
       boxTop = -boxH / 2
     }
@@ -943,9 +937,101 @@ function getOffscreen(w: number, h: number): [HTMLCanvasElement, CanvasRendering
 
 const processedImageCache = new Map<string, HTMLCanvasElement>()
 const MAX_PROCESSED_IMAGE_CACHE = 24
+const lastValidVideoFrameCache = new Map<string, { canvas: HTMLCanvasElement; capturedAt: number }>()
+const MAX_VIDEO_FRAME_CACHE = 12
 
 export function clearProcessedImageCache(): void {
   processedImageCache.clear()
+  lastValidVideoFrameCache.clear()
+}
+
+export function computeClipVisualDimensions(
+  srcW: number,
+  srcH: number,
+  canvasW: number,
+  canvasH: number,
+  clip: Pick<Clip, 'cropLeft' | 'cropRight' | 'cropTop' | 'cropBottom'>
+): { sx: number; sy: number; sw: number; sh: number; drawW: number; drawH: number } {
+  const cl = Math.max(0, Math.min(45, clip.cropLeft || 0))
+  const cr = Math.max(0, Math.min(45, clip.cropRight || 0))
+  const ct = Math.max(0, Math.min(45, clip.cropTop || 0))
+  const cb = Math.max(0, Math.min(45, clip.cropBottom || 0))
+  const sx = (cl / 100) * srcW
+  const sy = (ct / 100) * srcH
+  const sw = Math.max(1, srcW * Math.max(0.05, 1 - (cl + cr) / 100))
+  const sh = Math.max(1, srcH * Math.max(0.05, 1 - (ct + cb) / 100))
+  const baseFit = Math.min(canvasW / Math.max(1, srcW), canvasH / Math.max(1, srcH))
+  return {
+    sx,
+    sy,
+    sw,
+    sh,
+    drawW: sw * baseFit,
+    drawH: sh * baseFit,
+  }
+}
+
+function captureLastValidVideoFrame(key: string, video: HTMLVideoElement): void {
+  if (typeof document === 'undefined' || video.seeking || video.videoWidth <= 0 || video.videoHeight <= 0) return
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  const existing = lastValidVideoFrameCache.get(key)
+  if (existing && now - existing.capturedAt < 90) return
+
+  const maxSide = 720
+  const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight))
+  const w = Math.max(16, Math.round(video.videoWidth * scale))
+  const h = Math.max(16, Math.round(video.videoHeight * scale))
+  const snap = existing?.canvas || document.createElement('canvas')
+  if (snap.width !== w) snap.width = w
+  if (snap.height !== h) snap.height = h
+  const sctx = snap.getContext('2d')
+  if (!sctx) return
+  try {
+    sctx.clearRect(0, 0, w, h)
+    sctx.drawImage(video, 0, 0, w, h)
+    if (!existing && lastValidVideoFrameCache.size >= MAX_VIDEO_FRAME_CACHE) {
+      const oldest = lastValidVideoFrameCache.keys().next().value
+      if (oldest) lastValidVideoFrameCache.delete(oldest)
+    }
+    lastValidVideoFrameCache.set(key, { canvas: snap, capturedAt: now })
+  } catch {
+    // ignore cross-origin or unready decode errors
+  }
+}
+
+function resolveVisualDrawable(
+  clip: Clip,
+  project: Project,
+  cache: MediaElementCache
+): { source: CanvasImageSource; srcW: number; srcH: number; isLiveVideo: boolean } | null {
+  if (!clip.src) return null
+  if (clip.kind === 'image') {
+    const img = cache.images.get(clip.src)
+    if (img && img.complete && img.naturalWidth > 0) {
+      return { source: img, srcW: img.naturalWidth, srcH: img.naturalHeight, isLiveVideo: false }
+    }
+    return null
+  }
+  const v = cache.videos.get(clip.src)
+  const key = getCanonicalMediaKey(clip) || clip.src
+  if (v && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
+    return { source: v, srcW: v.videoWidth, srcH: v.videoHeight, isLiveVideo: true }
+  }
+  // Never vanish to black while seeking or buffering: use cached last decoded frame or thumbnail
+  const cachedSnap = lastValidVideoFrameCache.get(key)
+  if (cachedSnap && cachedSnap.canvas.width > 0 && cachedSnap.canvas.height > 0) {
+    return { source: cachedSnap.canvas, srcW: cachedSnap.canvas.width, srcH: cachedSnap.canvas.height, isLiveVideo: false }
+  }
+  const mediaAsset = clip.mediaId
+    ? project.media.find((m) => m.id === clip.mediaId)
+    : project.media.find((m) => m.src === clip.src)
+  if (mediaAsset?.thumbnail) {
+    const thumbImg = cache.images.get(mediaAsset.thumbnail)
+    if (thumbImg && thumbImg.complete && thumbImg.naturalWidth > 0) {
+      return { source: thumbImg, srcW: thumbImg.naturalWidth, srcH: thumbImg.naturalHeight, isLiveVideo: false }
+    }
+  }
+  return null
 }
 
 export interface RenderFrameOptions {
@@ -1097,18 +1183,14 @@ function renderVisualClip(
     ctx.fillRect(-width / 2, -height / 2, width, height)
     ctx.restore()
   } else if ((clip.kind === 'video' || clip.kind === 'image') && clip.src) {
-    const el = clip.kind === 'video' ? cache.videos.get(clip.src) : cache.images.get(clip.src)
-    const ready =
-      clip.kind === 'video'
-        ? el && (el as HTMLVideoElement).readyState >= 2
-        : el && (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0
+    const resolved = resolveVisualDrawable(clip, project, cache)
 
-    if (el && ready) {
-      const srcW = clip.kind === 'video' ? (el as HTMLVideoElement).videoWidth : (el as HTMLImageElement).naturalWidth
-      const srcH = clip.kind === 'video' ? (el as HTMLVideoElement).videoHeight : (el as HTMLImageElement).naturalHeight
-      const fit = Math.min(width / Math.max(1, srcW), height / Math.max(1, srcH))
-      const drawW = srcW * fit
-      const drawH = srcH * fit
+    if (resolved) {
+      const { source: el, srcW, srcH, isLiveVideo } = resolved
+      if (isLiveVideo) {
+        captureLastValidVideoFrame(getCanonicalMediaKey(clip) || clip.src, el as HTMLVideoElement)
+      }
+      const { sx, sy, sw, sh, drawW, drawH } = computeClipVisualDimensions(srcW, srcH, width, height, clip)
 
       if (clip.mask.shape !== 'none') {
         applyMaskClipRegion(ctx, clip.mask, drawW, drawH)
@@ -1120,11 +1202,6 @@ function renderVisualClip(
         ctx.roundRect(-drawW / 2, -drawH / 2, drawW, drawH, rad)
         ctx.clip()
       }
-
-      const sx = (clip.cropLeft / 100) * srcW
-      const sy = (clip.cropTop / 100) * srcH
-      const sw = Math.max(1, srcW * (1 - (clip.cropLeft + clip.cropRight) / 100))
-      const sh = Math.max(1, srcH * (1 - (clip.cropTop + clip.cropBottom) / 100))
 
       const stabEnabled = clip.kind === 'video' && Boolean(clip.stabilizeConfig?.enabled || clip.stabilize)
       const stabTraj = stabEnabled ? getCachedStabilizeTrajectory(clip) : null

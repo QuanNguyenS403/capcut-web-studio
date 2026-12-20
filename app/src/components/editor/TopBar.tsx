@@ -320,12 +320,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         borderColor: 'var(--cc-border)',
         color: 'var(--cc-text-primary)',
       }}
-      className="h-[56px] shrink-0 backdrop-blur-md border-b px-3 flex items-center justify-between gap-2 select-none relative z-30"
+      className="h-[56px] shrink-0 backdrop-blur-md border-b px-2 sm:px-3 flex items-center justify-between gap-1 sm:gap-2 select-none relative z-30"
     >
       {hiddenInputs}
 
       {/* Left: Project Menu, Home & Save Status */}
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
         <button
           type="button"
           onClick={onOpenHome}
@@ -371,7 +371,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               title="Nhấn để mở menu dự án, nháy đúp để đổi tên"
               className="cursor-pointer px-2 py-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 flex items-center gap-1 min-w-0 transition-colors"
             >
-              <span className="text-[13px] font-semibold truncate max-w-[120px] sm:max-w-[200px]">
+              <span className="text-[13px] font-semibold truncate max-w-[100px] sm:max-w-[200px]">
                 {project.name}
               </span>
               <ChevronDown className="w-3.5 h-3.5 opacity-60 shrink-0" />
@@ -625,7 +625,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               borderColor: 'var(--cc-border)',
               color: 'var(--cc-text-primary)',
             }}
-            className="cursor-pointer text-[11px] font-medium px-2 py-1.5 rounded-lg border outline-none"
+            className="hidden sm:block cursor-pointer text-[11px] font-medium px-2 py-1.5 rounded-lg border outline-none"
           >
             <option value="fit">Vừa khung</option>
             <option value="50%">50%</option>
@@ -711,6 +711,31 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span>Tự động khép hàng chính</span>
                 <span className="text-[10px] font-semibold text-[#00C4CC]">{magnetEnabled ? 'BẬT' : 'TẮT'}</span>
               </button>
+              {onChangeCanvasZoom && (
+                <div className="sm:hidden px-2.5 py-1.5 flex items-center justify-between gap-2">
+                  <span>Phóng to khung xem</span>
+                  <select
+                    aria-label="Phóng to khung xem (di động)"
+                    value={canvasZoom}
+                    onChange={(e) => {
+                      onChangeCanvasZoom(e.target.value as CanvasZoomMode)
+                      setMoreOpen(false)
+                    }}
+                    style={{
+                      backgroundColor: 'var(--cc-surface-muted)',
+                      borderColor: 'var(--cc-border)',
+                      color: 'var(--cc-text-primary)',
+                    }}
+                    className="cursor-pointer text-[11px] font-medium px-1.5 py-0.5 rounded border outline-none"
+                  >
+                    <option value="fit">Vừa khung</option>
+                    <option value="50%">50%</option>
+                    <option value="100%">100%</option>
+                    <option value="150%">150%</option>
+                    <option value="200%">200%</option>
+                  </select>
+                </div>
+              )}
               <div className="my-1 border-t" style={{ borderColor: 'var(--cc-border)' }} />
               <button
                 disabled={!hasSelection}
@@ -763,7 +788,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             backgroundColor: 'var(--cc-export-bg)',
             color: 'var(--cc-export-fg)',
           }}
-          className="cursor-pointer min-w-[83px] h-[32px] px-3 rounded-[8px] text-[12px] font-bold hover:opacity-90 flex items-center justify-center gap-1.5 transition-opacity shrink-0 focus-visible:outline-2 focus-visible:outline-[#00C4CC]"
+          className="cursor-pointer min-w-[54px] sm:min-w-[83px] h-[32px] px-2.5 sm:px-3 rounded-[8px] text-[12px] font-bold hover:opacity-90 flex items-center justify-center gap-1.5 transition-opacity shrink-0 focus-visible:outline-2 focus-visible:outline-[#00C4CC]"
         >
           Xuất
         </button>

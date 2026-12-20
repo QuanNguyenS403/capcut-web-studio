@@ -530,7 +530,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const updateAdj = (key: keyof ColorAdjustment, val: number) =>
     onUpdateClip(clip.id, { adjustments: { ...clip.adjustments, [key]: val } })
 
-  const activeGroupSpec = groups.find((g) => g.id === activeGroup) || null
+  const effectiveGroup = embedded ? activeGroup || groups[0]?.id || null : activeGroup
+  const activeGroupSpec = groups.find((g) => g.id === effectiveGroup) || null
 
   const renderDrawerBody = () => {
     if (!activeGroupSpec) return null
@@ -2185,7 +2186,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               type="button"
               onClick={() => setActiveGroup(g.id)}
               style={{
-                backgroundColor: (activeGroup || groups[0]?.id) === g.id ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface-muted)',
+                backgroundColor: effectiveGroup === g.id ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface-muted)',
               }}
               className="cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap"
             >

@@ -577,4 +577,43 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
     fireEvent.click(within(bar).getByRole('button', { name: 'Lớp phủ' }))
     expect(screen.getByRole('button', { name: 'Về Video chính' })).toBeTruthy()
   })
+
+  it('renders mobile Sửa sheet body on first open, routes Clip Edit bar tools to mobile sheets, and blocks accidental touch trim/drag', () => {
+    const origWidth = window.innerWidth
+    try {
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 390 })
+      render(<App />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Menu dự án' }))
+      fireEvent.click(screen.getByText('Bộ mẫu kiểm thử (F0–F5)'))
+      fireEvent.click(screen.getByText(/F1 · Ảnh vuông 1080×1080/))
+
+      const timeline = screen.getByRole('region', { name: 'Timeline dựng video' })
+      const clipEl = within(timeline).getByTitle(/\(5\.00s\)/)
+
+      // Deselect first, then simulate touch swipe across clip & unselected edge -> must NOT change 5.00s duration or move
+      fireEvent.click(screen.getByTestId('preview-stage'))
+      const leftTrim = within(clipEl).getByLabelText('Kéo mép trái')
+      fireEvent.pointerDown(leftTrim, { pointerType: 'touch', clientX: 112, clientY: 700, button: 0 })
+      fireEvent.pointerMove(timeline, { pointerType: 'touch', clientX: 185, clientY: 700 })
+      fireEvent.pointerUp(timeline, { pointerType: 'touch', clientX: 185, clientY: 700 })
+      expect(within(timeline).getByTitle(/\(5\.00s\)/)).toBeTruthy()
+
+      // Tap Sửa on mobile dock -> immediately renders Cơ bản controls (no blank body)
+      const dock = screen.getByRole('navigation', { name: 'Thanh công cụ di động' })
+      fireEvent.click(within(dock).getByRole('button', { name: 'Sửa' }))
+      const sheet = screen.getByRole('region', { name: 'Thuộc tính' })
+      expect(within(sheet).getByText('Biến đổi')).toBeTruthy()
+      expect(within(sheet).getByText('Cắt khung (Crop)')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Xong' }))
+
+      // Tap AI Remix on Thanh hiệu ứng clip -> opens mobile edit sheet on Thông minh
+      const bar = within(timeline).getByRole('toolbar', { name: 'Thanh hiệu ứng clip' })
+      fireEvent.click(within(bar).getByRole('button', { name: 'AI Remix' }))
+      const smartSheet = screen.getByRole('region', { name: 'Thuộc tính' })
+      expect(within(smartSheet).getByText('AI Remix (Biến đổi phong cách)')).toBeTruthy()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: origWidth })
+    }
+  })
 })
