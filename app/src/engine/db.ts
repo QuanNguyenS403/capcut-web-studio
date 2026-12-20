@@ -321,7 +321,8 @@ export async function deleteProjectLocally(id: string): Promise<void> {
   }
 }
 
-const MEDIA_UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024
+const MEDIA_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+const MEDIA_UPLOAD_CONCURRENCY = 4
 const DEFAULT_UPLOAD_TIMEOUT_MS = 45_000
 const localMediaBlobAliases = new Map<string, string>()
 
@@ -460,21 +461,31 @@ async function postChunkWithRetry(
   headers: Record<string, string>,
   onProgress?: (loaded: number, total: number) => void,
   timeoutMs = DEFAULT_UPLOAD_TIMEOUT_MS,
-  maxAttempts = 2
+  maxAttempts = 2,
+  signal?: AbortSignal
 ): Promise<{ status: number; ok: boolean; json: () => Promise<unknown>; text: () => Promise<string> }> {
   let lastErr: unknown = null
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Upload aborted'), { name: 'AbortError' })
+    }
     try {
-      const resp = await xhrPostBinary(url, chunk, headers, onProgress, timeoutMs)
-      if (resp.ok || (resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429)) {
+      const resp = await xhrPostBinary(url, chunk, headers, onProgress, timeoutMs, signal)
+      if (resp.ok || resp.status === 0 || (resp.status >= 400 && resp.status < 500 && resp.status !== 408 && resp.status !== 429)) {
         return resp
       }
       lastErr = new Error(`HTTP ${resp.status}`)
     } catch (err) {
       lastErr = err
+      if ((err as { name?: string })?.name === 'AbortError' || signal?.aborted) {
+        throw err
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw err
+      }
     }
     if (attempt < maxAttempts) {
-      await new Promise((r) => setTimeout(r, 400 * attempt))
+      await new Promise((r) => setTimeout(r, 250 * attempt))
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('Upload failed')
@@ -494,11 +505,30 @@ export async function uploadMediaWithProgress(
     chunkSizeBytes?: number
     timeoutMs?: number
     localUrl?: string
+    concurrency?: number
+    verifiedMeta?: UploadedMediaMeta
+    signal?: AbortSignal
   } = {}
 ): Promise<{ url: string; storedLocally: boolean; mediaMeta?: UploadedMediaMeta; error?: string }> {
   const chunkSize = options.chunkSizeBytes ?? MEDIA_UPLOAD_CHUNK_BYTES
   const timeoutMs = options.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
   const mimeType = file.type || 'application/octet-stream'
+
+  const verifiedHeaders: Record<string, string> = {}
+  if (
+    options.verifiedMeta?.duration &&
+    Number.isFinite(options.verifiedMeta.duration) &&
+    options.verifiedMeta.duration > 0
+  ) {
+    verifiedHeaders['X-Media-Verified'] = '1'
+    verifiedHeaders['X-Media-Duration'] = String(Number(options.verifiedMeta.duration.toFixed(3)))
+    if (options.verifiedMeta.width && options.verifiedMeta.width > 0) {
+      verifiedHeaders['X-Media-Width'] = String(Math.round(options.verifiedMeta.width))
+    }
+    if (options.verifiedMeta.height && options.verifiedMeta.height > 0) {
+      verifiedHeaders['X-Media-Height'] = String(Math.round(options.verifiedMeta.height))
+    }
+  }
 
   const extractMeta = (media?: { duration?: unknown; width?: unknown; height?: unknown; hasAudio?: unknown }): UploadedMediaMeta | undefined => {
     if (!media) return undefined
@@ -513,45 +543,84 @@ export async function uploadMediaWithProgress(
   }
 
   try {
-    // Use chunked upload for files larger than chunkSize when running in a browser XHR environment
+    // Use parallel chunked upload for large files
     if (file.size > chunkSize && typeof XMLHttpRequest !== 'undefined') {
       const totalChunks = Math.ceil(file.size / chunkSize)
+      const concurrency = Math.max(1, Math.min(options.concurrency ?? MEDIA_UPLOAD_CONCURRENCY, totalChunks))
       const uploadId = `up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      const chunkLoaded = new Float64Array(totalChunks)
+      const poolController = new AbortController()
+      const externalAbort = () => poolController.abort()
+      if (options.signal) {
+        if (options.signal.aborted) poolController.abort()
+        else options.signal.addEventListener('abort', externalAbort, { once: true })
+      }
+
+      let nextIndex = 0
       let finalUrl = ''
       let finalMeta: UploadedMediaMeta | undefined
+      let failedError: string | undefined
 
-      for (let idx = 0; idx < totalChunks; idx++) {
-        const start = idx * chunkSize
-        const end = Math.min(file.size, start + chunkSize)
-        const slice = file.slice(start, end)
-        const resp = await postChunkWithRetry(
-          `${API_BASE}/media/chunk`,
-          slice,
-          {
-            'X-Upload-Id': uploadId,
-            'X-Chunk-Index': String(idx),
-            'X-Total-Chunks': String(totalChunks),
-            'X-Filename': file.name,
-            'X-Mime-Type': mimeType,
-          },
-          (loaded) => {
-            const pct = Math.min(99, Math.round(((start + loaded) / Math.max(1, file.size)) * 100))
-            options.onProgress?.(pct)
-          },
-          timeoutMs
-        )
-        if (!resp.ok) {
-          const msg = await resp.text().catch(() => `HTTP ${resp.status}`)
-          return { url: options.localUrl || URL.createObjectURL(file), storedLocally: false, error: msg }
+      const reportAggregateProgress = () => {
+        if (!options.onProgress) return
+        let loadedSum = 0
+        for (let i = 0; i < totalChunks; i++) loadedSum += chunkLoaded[i]
+        const pct = Math.min(99, Math.round((loadedSum / Math.max(1, file.size)) * 100))
+        options.onProgress(pct)
+      }
+
+      const runWorker = async () => {
+        while (!poolController.signal.aborted) {
+          const idx = nextIndex++
+          if (idx >= totalChunks) return
+          const start = idx * chunkSize
+          const end = Math.min(file.size, start + chunkSize)
+          const slice = file.slice(start, end)
+          const resp = await postChunkWithRetry(
+            `${API_BASE}/media/chunk`,
+            slice,
+            {
+              'X-Upload-Id': uploadId,
+              'X-Chunk-Index': String(idx),
+              'X-Total-Chunks': String(totalChunks),
+              'X-Filename': file.name,
+              'X-Mime-Type': mimeType,
+              ...verifiedHeaders,
+            },
+            (loaded) => {
+              chunkLoaded[idx] = Math.min(slice.size, loaded)
+              reportAggregateProgress()
+            },
+            timeoutMs,
+            2,
+            poolController.signal
+          )
+          if (!resp.ok) {
+            failedError = await resp.text().catch(() => `HTTP ${resp.status}`)
+            poolController.abort()
+            return
+          }
+          chunkLoaded[idx] = slice.size
+          reportAggregateProgress()
+          const data = (await resp.json()) as {
+            complete?: boolean
+            media?: { url?: string; duration?: number; width?: number; height?: number; hasAudio?: boolean }
+          }
+          if (data.media?.url) {
+            finalUrl = data.media.url
+            finalMeta = extractMeta(data.media)
+          }
         }
-        const data = (await resp.json()) as {
-          complete?: boolean
-          media?: { url?: string; duration?: number; width?: number; height?: number; hasAudio?: boolean }
-        }
-        if (data.media?.url) {
-          finalUrl = data.media.url
-          finalMeta = extractMeta(data.media)
-        }
+      }
+
+      try {
+        await Promise.all(Array.from({ length: concurrency }, () => runWorker()))
+      } finally {
+        if (options.signal) options.signal.removeEventListener('abort', externalAbort)
+      }
+
+      if (failedError) {
+        return { url: options.localUrl || URL.createObjectURL(file), storedLocally: false, error: failedError }
       }
 
       if (finalUrl) {
@@ -565,6 +634,7 @@ export async function uploadMediaWithProgress(
     const headers: Record<string, string> = {
       'X-Filename': file.name,
       'X-Mime-Type': mimeType,
+      ...verifiedHeaders,
     }
     const resp =
       typeof XMLHttpRequest !== 'undefined'
@@ -576,11 +646,14 @@ export async function uploadMediaWithProgress(
               const pct = Math.min(99, Math.round((loaded / Math.max(1, total)) * 100))
               options.onProgress?.(pct)
             },
-            timeoutMs
+            timeoutMs,
+            2,
+            options.signal
           )
         : await apiFetch(`${API_BASE}/media`, {
             method: 'POST',
             headers,
+            signal: options.signal,
             body: file,
           })
 

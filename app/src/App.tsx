@@ -108,7 +108,7 @@ function resolveMediaKind(file: File): MediaAsset['kind'] {
   return 'video'
 }
 
-async function sampleVideoThumbnail(src: string, dur: number): Promise<{ thumb?: string; width?: number; height?: number }> {
+async function sampleVideoThumbnail(src: string, _dur?: number): Promise<{ thumb?: string; width?: number; height?: number }> {
   if (typeof document === 'undefined') return {}
   return new Promise((resolve) => {
     const v = document.createElement('video')
@@ -134,32 +134,31 @@ async function sampleVideoThumbnail(src: string, dur: number): Promise<{ thumb?:
     v.src = src
     v.muted = true
     v.playsInline = true
-    v.preload = 'metadata'
-    const timer = setTimeout(() => finish({ width: v.videoWidth || undefined, height: v.videoHeight || undefined }), 1500)
-    v.onloadeddata = () => {
+    v.preload = 'auto'
+    const timer = setTimeout(() => finish({ width: v.videoWidth || undefined, height: v.videoHeight || undefined }), 900)
+    const captureFrame = () => {
       try {
-        v.currentTime = Math.min(0.35, Math.max(0, dur * 0.1))
-      } catch {
-        finish({ width: v.videoWidth || undefined, height: v.videoHeight || undefined })
-      }
-    }
-    v.onseeked = () => {
-      try {
+        const vw = v.videoWidth || 0
+        const vh = v.videoHeight || 0
+        const tw = 240
+        const th = vw > 0 && vh > 0 ? Math.max(80, Math.min(426, Math.round((tw * vh) / vw))) : 135
         const c = document.createElement('canvas')
-        c.width = 240
-        c.height = 135
+        c.width = tw
+        c.height = th
         const ctx = c.getContext('2d')
-        if (!ctx) return finish({ width: v.videoWidth || undefined, height: v.videoHeight || undefined })
-        ctx.drawImage(v, 0, 0, 240, 135)
+        if (!ctx) return finish({ width: vw || undefined, height: vh || undefined })
+        ctx.drawImage(v, 0, 0, tw, th)
         finish({
           thumb: c.toDataURL('image/jpeg', 0.68),
-          width: v.videoWidth || undefined,
-          height: v.videoHeight || undefined,
+          width: vw || undefined,
+          height: vh || undefined,
         })
       } catch {
         finish({ width: v.videoWidth || undefined, height: v.videoHeight || undefined })
       }
     }
+    v.onloadeddata = captureFrame
+    v.onseeked = captureFrame
     v.onerror = () => finish({})
   })
 }
@@ -962,151 +961,174 @@ export function App() {
 
   const handleImportFiles = async (files: FileList) => {
     const fileList = Array.from(files)
-    for (const file of fileList) {
-      const tempId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      const kind = resolveMediaKind(file)
-      const localUrl = URL.createObjectURL(file)
+    await Promise.all(
+      fileList.map(async (file) => {
+        const tempId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        const kind = resolveMediaKind(file)
+        const localUrl = URL.createObjectURL(file)
 
-      // Show asset immediately backed by local ObjectURL while metadata is probed
-      const readingAsset: MediaAsset = {
-        id: tempId,
-        name: file.name,
-        kind,
-        src: localUrl,
-        duration: 0,
-        durationVerified: false,
-        origin: 'uploaded',
-        status: 'reading',
-        uploadStatus: 'uploading',
-        uploadProgress: 0,
-        fileSize: file.size,
-        createdAt: new Date().toISOString(),
-      }
-      setProject((prev) => ({ ...prev, media: [readingAsset, ...prev.media] }))
-
-      try {
-        let dur = 5
-        let durationVerified = kind === 'image'
-        let dims: { width?: number; height?: number } = {}
-        const hasAudio = kind === 'audio' || kind === 'video'
-
-        if (kind === 'video' || kind === 'audio') {
-          const probe = await probeMediaMetadata(kind, localUrl, file)
-          if (probe.verified && probe.duration && probe.duration > 0) {
-            dur = probe.duration
-            durationVerified = true
-          } else {
-            dur = 5
-            durationVerified = false
-          }
-          if (probe.width || probe.height) {
-            dims = { width: probe.width, height: probe.height }
-          }
-        }
-
-        let thumbnail: string | undefined
-        if (kind === 'image') {
-          thumbnail = localUrl
-          dims = await probeImageSize(localUrl)
-        } else if (kind === 'video') {
-          const info = await sampleVideoThumbnail(localUrl, dur)
-          thumbnail = info.thumb
-          dims = { width: info.width || dims.width, height: info.height || dims.height }
-        }
-
-        const readyAsset: MediaAsset = {
+        // Show asset immediately backed by local ObjectURL while metadata is probed
+        const readingAsset: MediaAsset = {
           id: tempId,
           name: file.name,
           kind,
           src: localUrl,
-          duration: dur,
-          durationVerified,
-          width: dims.width,
-          height: dims.height,
-          thumbnail,
-          hasAudio,
-          storedLocally: false,
+          duration: 0,
+          durationVerified: false,
+          origin: 'uploaded',
+          status: 'reading',
           uploadStatus: 'uploading',
           uploadProgress: 0,
           fileSize: file.size,
-          origin: 'uploaded',
-          status: 'ready',
-          createdAt: readingAsset.createdAt,
+          createdAt: new Date().toISOString(),
         }
+        skipNextAutoSaveRef.current = true
+        setProject((prev) => ({ ...prev, media: [readingAsset, ...prev.media] }))
 
-        commitProject((prev) => {
-          const replaced = {
-            ...prev,
-            media: prev.media.map((m) => (m.id === tempId ? readyAsset : m)),
-          }
-          return durationVerified
-            ? syncMediaAssetMetadata(replaced, tempId, {
-                duration: dur,
-                durationVerified: true,
-                width: dims.width,
-                height: dims.height,
-              })
-            : replaced
-        })
-        toast.success(`Đã nhập ${file.name} — có thể chỉnh sửa ngay`)
+        try {
+          let dur = 5
+          let durationVerified = kind === 'image'
+          let dims: { width?: number; height?: number } = {}
+          const hasAudio = kind === 'audio' || kind === 'video'
 
-        // Extract lightweight waveform in background only up to 24MB so large videos don't freeze RAM
-        if ((kind === 'audio' || kind === 'video') && file.size <= 24 * 1024 * 1024) {
-          void extractAudioWaveformPeaks(localUrl, 48, {
-            maxBytes: 24 * 1024 * 1024,
-            timeoutMs: 3000,
-          }).then((wf) => {
-            if (!wf) return
-            const detectedAudio = kind === 'audio' || wf.some((v) => v > 0.08)
-            setProject((prev) => ({
-              ...prev,
-              media: prev.media.map((m) =>
-                m.id === tempId ? { ...m, waveform: wf, hasAudio: detectedAudio } : m
-              ),
-            }))
-          })
-        }
-
-        // Upload to server in background with chunking + progress so editing & timeline stay instant
-        let lastReportedPct = -1
-        void uploadMediaWithProgress(file, {
-          localUrl,
-          onProgress: (pct) => {
-            if (pct < 100 && pct - lastReportedPct < 5) return
-            lastReportedPct = pct
-            setProject((prev) => ({
-              ...prev,
-              media: prev.media.map((m) =>
-                m.id === tempId ? { ...m, uploadProgress: pct, uploadStatus: 'uploading' } : m
-              ),
-            }))
-          },
-        }).then((uploaded) => {
-          if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
-            registerLocalMediaBlobUrl(uploaded.url, localUrl)
-            syncClipSourceAfterUpload(tempId, localUrl, uploaded.url, uploaded.mediaMeta)
-          } else {
-            if (uploaded.mediaMeta) {
-              syncClipSourceAfterUpload(tempId, localUrl, localUrl, uploaded.mediaMeta)
+          if (kind === 'video' || kind === 'audio') {
+            const probe = await probeMediaMetadata(kind, localUrl, file)
+            if (probe.verified && probe.duration && probe.duration > 0) {
+              dur = probe.duration
+              durationVerified = true
+            } else {
+              dur = 5
+              durationVerified = false
             }
-            setProject((prev) => ({
-              ...prev,
-              media: prev.media.map((m) =>
-                m.id === tempId ? { ...m, uploadStatus: 'local-only', uploadProgress: 100 } : m
-              ),
-            }))
+            if (probe.width || probe.height) {
+              dims = { width: probe.width, height: probe.height }
+            }
+          } else if (kind === 'image') {
+            dims = await probeImageSize(localUrl)
           }
-        })
-      } catch {
-        setProject((prev) => ({
-          ...prev,
-          media: prev.media.map((m) =>
-            m.id === tempId ? { ...m, status: 'error', uploadStatus: 'error', errorMessage: 'Không đọc được tệp' } : m
-          ),
-        }))
-        toast.error(`Lỗi khi đọc tệp ${file.name}`)
-      }
-    }
+
+          const readyAsset: MediaAsset = {
+            id: tempId,
+            name: file.name,
+            kind,
+            src: localUrl,
+            duration: dur,
+            durationVerified,
+            width: dims.width,
+            height: dims.height,
+            thumbnail: kind === 'image' ? localUrl : undefined,
+            hasAudio,
+            storedLocally: false,
+            uploadStatus: 'uploading',
+            uploadProgress: 0,
+            fileSize: file.size,
+            origin: 'uploaded',
+            status: 'ready',
+            createdAt: readingAsset.createdAt,
+          }
+
+          commitProject((prev) => {
+            const replaced = {
+              ...prev,
+              media: prev.media.map((m) => (m.id === tempId ? readyAsset : m)),
+            }
+            return durationVerified
+              ? syncMediaAssetMetadata(replaced, tempId, {
+                  duration: dur,
+                  durationVerified: true,
+                  width: dims.width,
+                  height: dims.height,
+                })
+              : replaced
+          })
+          toast.success(`Đã nhập ${file.name} — có thể chỉnh sửa ngay`)
+
+          // Sample video thumbnail in parallel without blocking timeline editing
+          if (kind === 'video') {
+            void sampleVideoThumbnail(localUrl, dur).then((info) => {
+              if (!info.thumb && !info.width && !info.height) return
+              skipNextAutoSaveRef.current = true
+              setProject((prev) => ({
+                ...prev,
+                media: prev.media.map((m) =>
+                  m.id === tempId
+                    ? {
+                        ...m,
+                        thumbnail: info.thumb ?? m.thumbnail,
+                        width: info.width || m.width,
+                        height: info.height || m.height,
+                      }
+                    : m
+                ),
+              }))
+            })
+          }
+
+          // Extract lightweight waveform in background only up to 12MB so large videos stay fast
+          if ((kind === 'audio' || kind === 'video') && file.size <= 12 * 1024 * 1024) {
+            void extractAudioWaveformPeaks(localUrl, 48, {
+              maxBytes: 12 * 1024 * 1024,
+              timeoutMs: 2500,
+            }).then((wf) => {
+              if (!wf) return
+              const detectedAudio = kind === 'audio' || wf.some((v) => v > 0.08)
+              skipNextAutoSaveRef.current = true
+              setProject((prev) => ({
+                ...prev,
+                media: prev.media.map((m) =>
+                  m.id === tempId ? { ...m, waveform: wf, hasAudio: detectedAudio } : m
+                ),
+              }))
+            })
+          }
+
+          // Upload to server in background with parallel chunking + verified metadata headers
+          let lastReportedPct = -1
+          void uploadMediaWithProgress(file, {
+            localUrl,
+            verifiedMeta: durationVerified
+              ? { duration: dur, width: dims.width, height: dims.height, hasAudio }
+              : undefined,
+            onProgress: (pct) => {
+              if (pct < 100 && pct - lastReportedPct < 10) return
+              lastReportedPct = pct
+              skipNextAutoSaveRef.current = true
+              setProject((prev) => ({
+                ...prev,
+                media: prev.media.map((m) =>
+                  m.id === tempId ? { ...m, uploadProgress: pct, uploadStatus: 'uploading' } : m
+                ),
+              }))
+            },
+          }).then((uploaded) => {
+            if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
+              registerLocalMediaBlobUrl(uploaded.url, localUrl)
+              syncClipSourceAfterUpload(tempId, localUrl, uploaded.url, uploaded.mediaMeta)
+            } else {
+              if (uploaded.mediaMeta) {
+                syncClipSourceAfterUpload(tempId, localUrl, localUrl, uploaded.mediaMeta)
+              } else {
+                skipNextAutoSaveRef.current = true
+              }
+              setProject((prev) => ({
+                ...prev,
+                media: prev.media.map((m) =>
+                  m.id === tempId ? { ...m, uploadStatus: 'local-only', uploadProgress: 100 } : m
+                ),
+              }))
+            }
+          })
+        } catch {
+          setProject((prev) => ({
+            ...prev,
+            media: prev.media.map((m) =>
+              m.id === tempId ? { ...m, status: 'error', uploadStatus: 'error', errorMessage: 'Không đọc được tệp' } : m
+            ),
+          }))
+          toast.error(`Lỗi khi đọc tệp ${file.name}`)
+        }
+      })
+    )
   }
 
   const handleRelinkMedia = async (assetId: string, file: File) => {

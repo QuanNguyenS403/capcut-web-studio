@@ -202,6 +202,52 @@ describe('CapCut Local Sandbox Server', () => {
     assert.equal(slice, '456789')
   })
 
+  it('assembles concurrent out-of-order chunks safely and accepts X-Media-Verified metadata', async () => {
+    const preflight = await fetch(`${baseUrl}/api/media/chunk`, { method: 'OPTIONS' })
+    assert.equal(preflight.status, 204)
+    assert.ok((preflight.headers.get('access-control-allow-headers') || '').includes('X-Media-Verified'))
+
+    const parts = [
+      Buffer.from('AAAA-part0-'),
+      Buffer.from('BBBB-part1-'),
+      Buffer.from('CCCC-part2-'),
+      Buffer.from('DDDD-part3!'),
+    ]
+    const uploadId = `parallel-${Date.now().toString(36)}`
+    const sendOrder = [2, 0, 3, 1]
+    const responses = await Promise.all(
+      sendOrder.map(async (idx) => {
+        const res = await fetch(`${baseUrl}/api/media/chunk`, {
+          method: 'POST',
+          headers: {
+            'X-Upload-Id': uploadId,
+            'X-Chunk-Index': String(idx),
+            'X-Total-Chunks': '4',
+            'X-Filename': 'fast-parallel.mp4',
+            'X-Mime-Type': 'video/mp4',
+            'X-Media-Verified': '1',
+            'X-Media-Duration': '125.5',
+            'X-Media-Width': '1920',
+            'X-Media-Height': '1080',
+          },
+          body: parts[idx],
+        })
+        assert.equal(res.status, 200)
+        return res.json()
+      })
+    )
+
+    const completed = responses.filter((r) => r.complete === true)
+    assert.equal(completed.length, 1)
+    assert.equal(completed[0].media.duration, 125.5)
+    assert.equal(completed[0].media.width, 1920)
+    assert.equal(completed[0].media.height, 1080)
+
+    const downloaded = await fetch(`${baseUrl}${completed[0].media.url}`)
+    assert.equal(downloaded.status, 200)
+    assert.equal(await downloaded.text(), Buffer.concat(parts).toString())
+  })
+
   it('imports official CapCut draft_content.json format cleanly', async () => {
     const draft = {
       fps: 60,

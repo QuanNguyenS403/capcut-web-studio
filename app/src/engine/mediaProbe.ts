@@ -408,7 +408,7 @@ export async function probeMediaMetadata(
   options: { timeoutMs?: number; containerGraceMs?: number } = {}
 ): Promise<MediaProbeResult> {
   const timeoutMs = options.timeoutMs ?? 15000
-  const containerGraceMs = options.containerGraceMs ?? 400
+  const containerGraceMs = options.containerGraceMs ?? 120
 
   const containerPromise = file ? probeContainerDuration(file) : Promise.resolve<number | null>(null)
   const domPromise = probeDomMediaElement(kind, src, timeoutMs)

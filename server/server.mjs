@@ -316,6 +316,7 @@ export function createCapCutServer(options = {}) {
   const storage = createStorageLayer(options)
 
   const allowedOrigin = options.allowedOrigin ?? process.env.ALLOWED_ORIGIN ?? '*'
+  const assemblingUploads = new Set()
   const maxUploadMb = Number(options.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 2048) || 2048
   const maxUploadBytes = maxUploadMb * 1024 * 1024
   const maxConcurrentExports = Math.max(1, Number(options.maxConcurrentExports ?? process.env.MAX_CONCURRENT_EXPORTS ?? 2) || 2)
@@ -713,7 +714,7 @@ export function createCapCutServer(options = {}) {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
+      'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Media-Verified,X-Media-Duration,X-Media-Width,X-Media-Height,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
     }))
     res.end(body)
   }
@@ -823,11 +824,27 @@ export function createCapCutServer(options = {}) {
     return clean
   }
 
+  function resolveClientProvidedProbe(req, mimeType) {
+    if (String(req.headers['x-media-verified'] || '').trim() !== '1') return null
+    const dur = Number.parseFloat(String(req.headers['x-media-duration'] || ''))
+    if (!Number.isFinite(dur) || dur <= 0 || dur > 86400) return null
+    const width = Number.parseInt(String(req.headers['x-media-width'] || ''), 10)
+    const height = Number.parseInt(String(req.headers['x-media-height'] || ''), 10)
+    const isAudio = String(mimeType || '').startsWith('audio/')
+    return {
+      duration: Number(dur.toFixed(2)),
+      width: Number.isFinite(width) && width > 0 ? width : undefined,
+      height: Number.isFinite(height) && height > 0 ? height : undefined,
+      hasAudio: true,
+      hasVideo: !isAudio && Number.isFinite(width) && width > 0 ? true : undefined,
+    }
+  }
+
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, securityHeaders({
         'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
+        'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Media-Verified,X-Media-Duration,X-Media-Width,X-Media-Height,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
       }))
       res.end()
       return
@@ -974,7 +991,7 @@ export function createCapCutServer(options = {}) {
           sendJson(res, 400, { error: 'Uploaded media file is empty' })
           return
         }
-        const probe = await probeMediaWithFfprobe(stagePath, mimeType)
+        const probe = resolveClientProvidedProbe(req, mimeType) || (await probeMediaWithFfprobe(stagePath, mimeType))
         try {
           await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
         } finally {
@@ -1008,27 +1025,41 @@ export function createCapCutServer(options = {}) {
         const rawName = String(req.headers['x-filename'] || `media-${Date.now()}.bin`)
         const mimeType = String(req.headers['x-mime-type'] || 'application/octet-stream')
         const partPath = safeResolve(ws.mediaDir, `.tmp-${uploadId}-c${chunkIndex}`)
-        const { size } = await streamBodyToFile(req, partPath)
-        if (size === 0) {
-          safeUnlink(partPath)
-          sendJson(res, 400, { error: 'Uploaded chunk is empty' })
-          return
+        const tempWritingPath = safeResolve(
+          ws.mediaDir,
+          `.tmp-${uploadId}-c${chunkIndex}.writing-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+        )
+        let size = 0
+        try {
+          const written = await streamBodyToFile(req, tempWritingPath)
+          size = written.size
+          if (size === 0) {
+            safeUnlink(tempWritingPath)
+            sendJson(res, 400, { error: 'Uploaded chunk is empty' })
+            return
+          }
+          fs.renameSync(tempWritingPath, partPath)
+        } catch (err) {
+          safeUnlink(tempWritingPath)
+          throw err
         }
 
         const expectedParts = Array.from({ length: totalChunks }, (_, idx) =>
           safeResolve(ws.mediaDir, `.tmp-${uploadId}-c${idx}`)
         )
-        const allPresent = expectedParts.every((p) => fs.existsSync(p))
+        const lockKey = `${ws.id}:${uploadId}`
+        const allPresent = !assemblingUploads.has(lockKey) && expectedParts.every((p) => fs.existsSync(p))
         if (!allPresent) {
           sendJson(res, 200, { complete: false, receivedChunk: chunkIndex, totalChunks })
           return
         }
 
+        assemblingUploads.add(lockKey)
         const { id, storedName, stagePath } = makeStoredMediaTarget(ws, rawName)
         try {
           const { size: totalSize } = await streamConcatFiles(expectedParts, stagePath)
           for (const p of expectedParts) safeUnlink(p)
-          const probe = await probeMediaWithFfprobe(stagePath, mimeType)
+          const probe = resolveClientProvidedProbe(req, mimeType) || (await probeMediaWithFfprobe(stagePath, mimeType))
           await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
           if (storage.useS3) safeUnlink(stagePath)
           const entry = await persistMediaEntry(ws, {
@@ -1044,6 +1075,8 @@ export function createCapCutServer(options = {}) {
           for (const p of expectedParts) safeUnlink(p)
           safeUnlink(stagePath)
           throw err
+        } finally {
+          assemblingUploads.delete(lockKey)
         }
         return
       }

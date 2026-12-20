@@ -7,6 +7,7 @@ import {
 } from './mediaProbe'
 import { createBlankProject, syncMediaAssetMetadata } from './projectUtils'
 import { createDefaultClip } from '../types/editor'
+import { uploadMediaWithProgress } from './db'
 
 function makeBox(type: string, payload: Uint8Array): ArrayBuffer {
   const total = 8 + payload.byteLength
@@ -238,5 +239,71 @@ describe('Multi-layer Media Duration Probe & Clip Sync', () => {
     expect(formatAssetDurationBadge(5)).toBe('5.0s')
     expect(formatAssetDurationBadge(600)).toBe('10:00')
     expect(formatAssetDurationBadge(3665)).toBe('1:01:05')
+  })
+
+  it('uploads chunked media concurrently and forwards X-Media-Verified metadata headers', async () => {
+    const OrigXHR = globalThis.XMLHttpRequest
+    let inFlight = 0
+    let maxInFlight = 0
+    const seenHeaders: Array<Record<string, string>> = []
+
+    class MockXHR {
+      headers: Record<string, string> = {}
+      timeout = 0
+      status = 200
+      responseText = ''
+      upload: { onprogress?: (ev: { lengthComputable: boolean; loaded: number; total: number }) => void } = {}
+      onload?: () => void
+      onerror?: () => void
+      ontimeout?: () => void
+      onabort?: () => void
+      open() {}
+      setRequestHeader(k: string, v: string) {
+        this.headers[k] = v
+      }
+      abort() {
+        this.onabort?.()
+      }
+      send(body: Blob) {
+        inFlight++
+        if (inFlight > maxInFlight) maxInFlight = inFlight
+        seenHeaders.push({ ...this.headers })
+        const chunkIdx = Number(this.headers['X-Chunk-Index'] ?? '0')
+        const totalChunks = Number(this.headers['X-Total-Chunks'] ?? '1')
+        setTimeout(() => {
+          this.upload.onprogress?.({ lengthComputable: true, loaded: body.size, total: body.size })
+          inFlight--
+          const isLastCompleted = seenHeaders.length === totalChunks && inFlight === 0
+          this.responseText = JSON.stringify(
+            isLastCompleted
+              ? { complete: true, media: { url: '/api/media/fast.mp4', duration: 600, width: 1080, height: 1920 } }
+              : { complete: false, receivedChunk: chunkIdx, totalChunks }
+          )
+          this.onload?.()
+        }, chunkIdx === 0 ? 20 : 5)
+      }
+    }
+
+    globalThis.XMLHttpRequest = MockXHR as unknown as typeof XMLHttpRequest
+    try {
+      const payload = new Uint8Array(256 * 1024)
+      const file = new File([payload], 'parallel-fast.mp4', { type: 'video/mp4' })
+      const res = await uploadMediaWithProgress(file, {
+        chunkSizeBytes: 64 * 1024,
+        concurrency: 3,
+        localUrl: 'blob:parallel-fast',
+        verifiedMeta: { duration: 600, width: 1080, height: 1920, hasAudio: true },
+      })
+      expect(res.storedLocally).toBe(true)
+      expect(res.url).toBe('/api/media/fast.mp4')
+      expect(res.mediaMeta?.duration).toBe(600)
+      expect(maxInFlight).toBe(3)
+      expect(seenHeaders[0]['X-Media-Verified']).toBe('1')
+      expect(seenHeaders[0]['X-Media-Duration']).toBe('600')
+      expect(seenHeaders[0]['X-Media-Width']).toBe('1080')
+      expect(seenHeaders[0]['X-Media-Height']).toBe('1920')
+    } finally {
+      globalThis.XMLHttpRequest = OrigXHR
+    }
   })
 })
