@@ -175,6 +175,7 @@ export interface Clip {
   duration: number // seconds on timeline
   sourceStart: number // trim offset in source media
   sourceDuration?: number
+  durationVerified?: boolean
   color?: string
 
   // Transform & Compositing
@@ -265,6 +266,7 @@ export interface MediaAsset {
   kind: 'video' | 'image' | 'audio'
   src: string
   duration: number
+  durationVerified?: boolean
   width?: number
   height?: number
   thumbnail?: string

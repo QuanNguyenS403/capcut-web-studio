@@ -4,6 +4,25 @@ import App from './App'
 import { InspectorPanel } from './components/editor/InspectorPanel'
 import { createDefaultClip, DEFAULT_TEXT_STYLE, DEFAULT_UI_PREFS } from './types/editor'
 
+function buildTestMp4Blob(durationSeconds: number, timescale = 1000): Blob {
+  const makeBox = (type: string, payload: Uint8Array): ArrayBuffer => {
+    const ab = new ArrayBuffer(8 + payload.byteLength)
+    const buf = new Uint8Array(ab)
+    new DataView(ab).setUint32(0, ab.byteLength, false)
+    for (let i = 0; i < 4; i++) buf[4 + i] = type.charCodeAt(i)
+    buf.set(payload, 8)
+    return ab
+  }
+  const ftyp = makeBox('ftyp', new Uint8Array([0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 1, 0x69, 0x73, 0x6f, 0x6d]))
+  const mdat = makeBox('mdat', new Uint8Array(1024))
+  const mvhdPayload = new Uint8Array(100)
+  const dv = new DataView(mvhdPayload.buffer)
+  dv.setUint32(12, timescale, false)
+  dv.setUint32(16, Math.round(durationSeconds * timescale), false)
+  const moov = makeBox('moov', new Uint8Array(makeBox('mvhd', mvhdPayload)))
+  return new Blob([ftyp, mdat, moov], { type: 'video/mp4' })
+}
+
 beforeEach(() => {
   localStorage.clear()
   HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
@@ -280,5 +299,36 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('imports a 10-minute (600s) video and inserts the full 10:00 duration onto the timeline (not 5s)', async () => {
+    const { container } = render(<App />)
+    const mp4Blob = buildTestMp4Blob(600, 1000)
+    const videoFile = new File([mp4Blob], 'podcast-10min.mp4', { type: 'video/mp4' })
+    const fileInput = container.querySelector('input[type="file"][accept*="video/*"]') as HTMLInputElement
+    expect(fileInput).toBeTruthy()
+
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [videoFile] } })
+    })
+
+    // Wait for async container probe + asset ready state
+    const addBtn = await screen.findByRole('button', { name: 'Thêm podcast-10min.mp4 vào timeline' }, { timeout: 6000 })
+    await vi.waitFor(
+      () => {
+        expect((addBtn as HTMLButtonElement).disabled).toBe(false)
+      },
+      { timeout: 6000 }
+    )
+
+    // Sidebar badge must show 10:00 instead of 5.0s
+    expect(screen.getByText('10:00')).toBeTruthy()
+
+    fireEvent.click(addBtn)
+
+    // Timeline total duration & clip tooltip must reflect full 600s (00:10:00)
+    const timeline = screen.getByRole('region', { name: 'Timeline dựng video' })
+    expect(within(timeline).getByText('00:10:00')).toBeTruthy()
+    expect(within(timeline).getByTitle('podcast-10min.mp4 (600.00s)')).toBeTruthy()
   })
 })

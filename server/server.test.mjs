@@ -601,4 +601,57 @@ describe('CapCut Local Sandbox Server', () => {
       fs.rmSync(cloudDir, { recursive: true, force: true })
     }
   })
+
+  it('probes true media duration via ffprobe on single and chunked video uploads', async () => {
+    const health = await (await fetch(`${baseUrl}/api/health`)).json()
+    if (!health.ffmpegAvailable) return
+
+    const vidPath = path.join(tmpDir, 'probe-7s.webm')
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25:duration=7.5', '-c:v', 'libvpx', vidPath,
+    ], { windowsHide: true, stdio: 'ignore' })
+    const vidBuf = fs.readFileSync(vidPath)
+
+    // Single upload
+    const singleRes = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: { 'X-Filename': 'probe-7s.webm', 'X-Mime-Type': 'video/webm' },
+      body: vidBuf,
+    })
+    assert.equal(singleRes.status, 200)
+    const { media: singleMedia } = await singleRes.json()
+    assert.ok(singleMedia.duration >= 7.2 && singleMedia.duration <= 7.8, `expected ~7.5s, got ${singleMedia.duration}`)
+    assert.equal(singleMedia.width, 320)
+    assert.equal(singleMedia.height, 240)
+
+    // Chunked upload
+    const mid = Math.floor(vidBuf.length / 2)
+    const upId = 'probe_chunk_01'
+    await fetch(`${baseUrl}/api/media/chunk`, {
+      method: 'POST',
+      headers: {
+        'X-Upload-Id': upId,
+        'X-Chunk-Index': '0',
+        'X-Total-Chunks': '2',
+        'X-Filename': 'probe-7s-chunk.webm',
+        'X-Mime-Type': 'video/webm',
+      },
+      body: vidBuf.subarray(0, mid),
+    })
+    const chunkRes = await fetch(`${baseUrl}/api/media/chunk`, {
+      method: 'POST',
+      headers: {
+        'X-Upload-Id': upId,
+        'X-Chunk-Index': '1',
+        'X-Total-Chunks': '2',
+        'X-Filename': 'probe-7s-chunk.webm',
+        'X-Mime-Type': 'video/webm',
+      },
+      body: vidBuf.subarray(mid),
+    })
+    assert.equal(chunkRes.status, 200)
+    const chunkJson = await chunkRes.json()
+    assert.equal(chunkJson.complete, true)
+    assert.ok(chunkJson.media.duration >= 7.2 && chunkJson.media.duration <= 7.8, `expected ~7.5s, got ${chunkJson.media.duration}`)
+  })
 })

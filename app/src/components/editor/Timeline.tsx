@@ -397,14 +397,14 @@ export const Timeline: React.FC<TimelineProps> = ({
 
   const handleFitToScreen = () => {
     const containerW = scrollRef.current?.clientWidth || 900
-    const nextPx = Math.max(24, Math.min(180, Math.floor((containerW - 40) / Math.max(4, duration || 8))))
+    const nextPx = Math.max(1, Math.min(180, Math.floor((containerW - 40) / Math.max(4, duration || 8))))
     setPxPerSec(nextPx)
   }
 
-  // Section 2.1: Calculate ruler step dynamically by zoom (avoid hardcoded 3s)
+  // Section 2.1: Calculate ruler step dynamically by zoom (supports both short clips and 10+ min videos)
   const tickInterval = isLegacy
-    ? pxPerSec >= 100 ? 0.5 : pxPerSec >= 45 ? 1 : 2
-    : pxPerSec >= 120 ? 1 : pxPerSec >= 55 ? 3 : pxPerSec >= 32 ? 5 : 10
+    ? pxPerSec >= 100 ? 0.5 : pxPerSec >= 45 ? 1 : pxPerSec >= 18 ? 2 : pxPerSec >= 6 ? 10 : 30
+    : pxPerSec >= 120 ? 1 : pxPerSec >= 55 ? 3 : pxPerSec >= 32 ? 5 : pxPerSec >= 14 ? 10 : pxPerSec >= 6 ? 30 : pxPerSec >= 2 ? 60 : 120
   const ticks: number[] = []
   for (let t = 0; t <= displayDuration + 4; t += tickInterval) {
     ticks.push(Number(t.toFixed(2)))
@@ -501,7 +501,7 @@ export const Timeline: React.FC<TimelineProps> = ({
           <div className="flex items-center gap-1.5 shrink-0">
             <button onClick={onToggleSnap} className={`cursor-pointer px-2 py-1 rounded text-[11px] flex items-center gap-1 border ${snapEnabled ? 'bg-[#00C4CC]/15 border-[#00C4CC]/40 text-[#00E5FF]' : 'bg-[#222227] border-white/[0.08] text-zinc-400'}`}><Magnet className="w-3 h-3" /> Snap</button>
             <button onClick={onToggleMagnet} className={`cursor-pointer px-2 py-1 rounded text-[11px] flex items-center gap-1 border ${magnetEnabled ? 'bg-[#00C4CC]/15 border-[#00C4CC]/40 text-[#00E5FF]' : 'bg-[#222227] border-white/[0.08] text-zinc-400'}`}><Layers className="w-3 h-3" /> Magnet</button>
-            <input type="range" aria-label="Timeline Zoom" min={24} max={180} value={pxPerSec} onChange={(e) => setPxPerSec(Number(e.target.value))} className="w-16 accent-[#00E5FF] h-1 bg-[#222227] rounded cursor-pointer" />
+            <input type="range" aria-label="Timeline Zoom" min={1} max={180} value={pxPerSec} onChange={(e) => setPxPerSec(Number(e.target.value))} className="w-16 accent-[#00E5FF] h-1 bg-[#222227] rounded cursor-pointer" />
           </div>
         </div>
         <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -792,13 +792,13 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
 
           <div className="flex items-center gap-1 pl-1">
-            <button type="button" aria-label="Thu nhỏ timeline" onClick={() => setPxPerSec((z) => Math.max(24, z - 14))} className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-75">
+            <button type="button" aria-label="Thu nhỏ timeline" onClick={() => setPxPerSec((z) => Math.max(1, z - 14))} className="cursor-pointer p-1 rounded hover:bg-black/5 dark:hover:bg-white/10 opacity-75">
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <input
               type="range"
               aria-label="Thu phóng timeline"
-              min={24}
+              min={1}
               max={180}
               value={pxPerSec}
               onChange={(e) => setPxPerSec(Number(e.target.value))}

@@ -316,7 +316,7 @@ export function createCapCutServer(options = {}) {
   const storage = createStorageLayer(options)
 
   const allowedOrigin = options.allowedOrigin ?? process.env.ALLOWED_ORIGIN ?? '*'
-  const maxUploadMb = Number(options.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 512) || 512
+  const maxUploadMb = Number(options.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 2048) || 2048
   const maxUploadBytes = maxUploadMb * 1024 * 1024
   const maxConcurrentExports = Math.max(1, Number(options.maxConcurrentExports ?? process.env.MAX_CONCURRENT_EXPORTS ?? 2) || 2)
   const rawMaxQueued = options.maxQueuedExports ?? process.env.MAX_QUEUED_EXPORTS
@@ -449,6 +449,68 @@ export function createCapCutServer(options = {}) {
     activeExports = Math.max(0, activeExports - 1)
     const next = exportWaiters.shift()
     if (next) next()
+  }
+
+  function probeMediaWithFfprobe(filePath, mimeType = '') {
+    if (!filePath || mimeType.startsWith('image/') || !fs.existsSync(filePath)) {
+      return Promise.resolve(null)
+    }
+    try {
+      if (fs.statSync(filePath).size < 32) return Promise.resolve(null)
+    } catch {
+      return Promise.resolve(null)
+    }
+    return new Promise((resolve) => {
+      const proc = spawn(
+        'ffprobe',
+        [
+          '-v', 'error',
+          '-show_entries', 'format=duration:stream=codec_type,width,height,duration',
+          '-of', 'json',
+          filePath,
+        ],
+        { windowsHide: true }
+      )
+      let stdout = ''
+      const timer = setTimeout(() => {
+        try { proc.kill('SIGKILL') } catch {}
+        resolve(null)
+      }, 10_000)
+      proc.stdout.on('data', (d) => { stdout += d.toString() })
+      proc.on('error', () => {
+        clearTimeout(timer)
+        resolve(null)
+      })
+      proc.on('close', (code) => {
+        clearTimeout(timer)
+        if (code !== 0 || !stdout.trim()) {
+          resolve(null)
+          return
+        }
+        try {
+          const parsed = JSON.parse(stdout)
+          const streams = Array.isArray(parsed?.streams) ? parsed.streams : []
+          const formatDur = Number(parsed?.format?.duration)
+          let bestDur = Number.isFinite(formatDur) && formatDur > 0 ? formatDur : 0
+          for (const s of streams) {
+            const sd = Number(s?.duration)
+            if (Number.isFinite(sd) && sd > bestDur) bestDur = sd
+          }
+          const videoStream = streams.find((s) => s?.codec_type === 'video' && Number(s?.width) > 0 && Number(s?.height) > 0)
+          const hasAudio = streams.some((s) => s?.codec_type === 'audio')
+          const meta = {}
+          if (bestDur > 0) meta.duration = Number(bestDur.toFixed(2))
+          if (videoStream) {
+            meta.width = Number(videoStream.width)
+            meta.height = Number(videoStream.height)
+          }
+          if (streams.length > 0) meta.hasAudio = hasAudio
+          resolve(Object.keys(meta).length > 0 ? meta : null)
+        } catch {
+          resolve(null)
+        }
+      })
+    })
   }
 
   function checkFfmpeg() {
@@ -616,7 +678,7 @@ export function createCapCutServer(options = {}) {
     return { id, storedName, dest, stagePath }
   }
 
-  async function persistMediaEntry(ws, { id, rawName, storedName, mimeType, size }) {
+  async function persistMediaEntry(ws, { id, rawName, storedName, mimeType, size, duration, width, height, hasAudio }) {
     const wsSuffix = ws.id ? `?ws=${encodeURIComponent(ws.id)}` : ''
     const entry = {
       id,
@@ -624,6 +686,10 @@ export function createCapCutServer(options = {}) {
       storedName,
       mimeType,
       size,
+      ...(typeof duration === 'number' && duration > 0 ? { duration } : {}),
+      ...(typeof width === 'number' && width > 0 ? { width } : {}),
+      ...(typeof height === 'number' && height > 0 ? { height } : {}),
+      ...(typeof hasAudio === 'boolean' ? { hasAudio } : {}),
       url: `/api/media/${encodeURIComponent(storedName)}${wsSuffix}`,
       createdAt: new Date().toISOString(),
     }
@@ -908,12 +974,20 @@ export function createCapCutServer(options = {}) {
           sendJson(res, 400, { error: 'Uploaded media file is empty' })
           return
         }
+        const probe = await probeMediaWithFfprobe(stagePath, mimeType)
         try {
           await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
         } finally {
           if (storage.useS3) safeUnlink(stagePath)
         }
-        const entry = await persistMediaEntry(ws, { id, rawName, storedName, mimeType, size })
+        const entry = await persistMediaEntry(ws, {
+          id,
+          rawName,
+          storedName,
+          mimeType,
+          size,
+          ...(probe || {}),
+        })
         sendJson(res, 200, { media: entry })
         return
       }
@@ -927,7 +1001,7 @@ export function createCapCutServer(options = {}) {
         }
         const chunkIndex = Number.parseInt(String(req.headers['x-chunk-index'] ?? '-1'), 10)
         const totalChunks = Number.parseInt(String(req.headers['x-total-chunks'] ?? '0'), 10)
-        if (!Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 256 || chunkIndex < 0 || chunkIndex >= totalChunks) {
+        if (!Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 1024 || chunkIndex < 0 || chunkIndex >= totalChunks) {
           sendJson(res, 400, { error: 'Invalid chunk index or total chunks' })
           return
         }
@@ -954,9 +1028,17 @@ export function createCapCutServer(options = {}) {
         try {
           const { size: totalSize } = await streamConcatFiles(expectedParts, stagePath)
           for (const p of expectedParts) safeUnlink(p)
+          const probe = await probeMediaWithFfprobe(stagePath, mimeType)
           await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
           if (storage.useS3) safeUnlink(stagePath)
-          const entry = await persistMediaEntry(ws, { id, rawName, storedName, mimeType, size: totalSize })
+          const entry = await persistMediaEntry(ws, {
+            id,
+            rawName,
+            storedName,
+            mimeType,
+            size: totalSize,
+            ...(probe || {}),
+          })
           sendJson(res, 200, { complete: true, media: entry })
         } catch (err) {
           for (const p of expectedParts) safeUnlink(p)

@@ -442,6 +442,13 @@ async function postChunkWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error('Upload failed')
 }
 
+export interface UploadedMediaMeta {
+  duration?: number
+  width?: number
+  height?: number
+  hasAudio?: boolean
+}
+
 export async function uploadMediaWithProgress(
   file: File,
   options: {
@@ -450,10 +457,22 @@ export async function uploadMediaWithProgress(
     timeoutMs?: number
     localUrl?: string
   } = {}
-): Promise<{ url: string; storedLocally: boolean; error?: string }> {
+): Promise<{ url: string; storedLocally: boolean; mediaMeta?: UploadedMediaMeta; error?: string }> {
   const chunkSize = options.chunkSizeBytes ?? MEDIA_UPLOAD_CHUNK_BYTES
   const timeoutMs = options.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
   const mimeType = file.type || 'application/octet-stream'
+
+  const extractMeta = (media?: { duration?: unknown; width?: unknown; height?: unknown; hasAudio?: unknown }): UploadedMediaMeta | undefined => {
+    if (!media) return undefined
+    const meta: UploadedMediaMeta = {}
+    if (typeof media.duration === 'number' && Number.isFinite(media.duration) && media.duration > 0) {
+      meta.duration = Number(media.duration.toFixed(2))
+    }
+    if (typeof media.width === 'number' && media.width > 0) meta.width = media.width
+    if (typeof media.height === 'number' && media.height > 0) meta.height = media.height
+    if (typeof media.hasAudio === 'boolean') meta.hasAudio = media.hasAudio
+    return Object.keys(meta).length > 0 ? meta : undefined
+  }
 
   try {
     // Use chunked upload for files larger than chunkSize when running in a browser XHR environment
@@ -461,6 +480,7 @@ export async function uploadMediaWithProgress(
       const totalChunks = Math.ceil(file.size / chunkSize)
       const uploadId = `up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       let finalUrl = ''
+      let finalMeta: UploadedMediaMeta | undefined
 
       for (let idx = 0; idx < totalChunks; idx++) {
         const start = idx * chunkSize
@@ -486,16 +506,20 @@ export async function uploadMediaWithProgress(
           const msg = await resp.text().catch(() => `HTTP ${resp.status}`)
           return { url: options.localUrl || URL.createObjectURL(file), storedLocally: false, error: msg }
         }
-        const data = (await resp.json()) as { complete?: boolean; media?: { url?: string } }
+        const data = (await resp.json()) as {
+          complete?: boolean
+          media?: { url?: string; duration?: number; width?: number; height?: number; hasAudio?: boolean }
+        }
         if (data.media?.url) {
           finalUrl = data.media.url
+          finalMeta = extractMeta(data.media)
         }
       }
 
       if (finalUrl) {
         if (options.localUrl) registerLocalMediaBlobUrl(finalUrl, options.localUrl)
         options.onProgress?.(100)
-        return { url: finalUrl, storedLocally: true }
+        return { url: finalUrl, storedLocally: true, mediaMeta: finalMeta }
       }
     }
 
@@ -523,12 +547,14 @@ export async function uploadMediaWithProgress(
           })
 
     if (resp.ok) {
-      const data = (await resp.json()) as { media?: { url?: string } }
+      const data = (await resp.json()) as {
+        media?: { url?: string; duration?: number; width?: number; height?: number; hasAudio?: boolean }
+      }
       const url = data.media?.url
       if (url) {
         if (options.localUrl) registerLocalMediaBlobUrl(url, options.localUrl)
         options.onProgress?.(100)
-        return { url, storedLocally: true }
+        return { url, storedLocally: true, mediaMeta: extractMeta(data.media) }
       }
     }
   } catch (err) {

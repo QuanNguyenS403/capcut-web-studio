@@ -1099,6 +1099,102 @@ export function mergeAdjacentTextClips(project: Project, firstId: string, second
   }
 }
 
+export function syncMediaAssetMetadata(
+  project: Project,
+  assetId: string,
+  patch: {
+    oldSrc?: string
+    newSrc?: string
+    duration?: number
+    durationVerified?: boolean
+    width?: number
+    height?: number
+    hasAudio?: boolean
+    storedLocally?: boolean
+    uploadStatus?: MediaAsset['uploadStatus']
+    uploadProgress?: number
+  }
+): Project {
+  const targetAsset = project.media.find((m) => m.id === assetId)
+  const verifiedDur =
+    typeof patch.duration === 'number' && Number.isFinite(patch.duration) && patch.duration > 0
+      ? Number(patch.duration.toFixed(2))
+      : undefined
+  const isUploadedAsset = (targetAsset?.origin || 'uploaded') === 'uploaded'
+
+  const updateClips = (clips: Clip[]): Clip[] =>
+    clips.map((c) => {
+      const matchSrc =
+        c.mediaId === assetId || (Boolean(patch.oldSrc) && c.src === patch.oldSrc)
+      const nextChildren = c.compoundChildren ? updateClips(c.compoundChildren) : undefined
+      if (!matchSrc && !nextChildren) return c
+
+      let nextDuration = c.duration
+      let nextSourceDuration = c.sourceDuration
+      let nextDurationVerified = c.durationVerified
+
+      if (matchSrc && verifiedDur !== undefined) {
+        if (nextSourceDuration === undefined || c.durationVerified === false) {
+          nextSourceDuration = verifiedDur
+        }
+        const wasProvisional =
+          c.durationVerified === false ||
+          (isUploadedAsset &&
+            c.sourceDuration === undefined &&
+            (c.sourceStart || 0) === 0 &&
+            Math.abs(c.duration - 5) < 0.05 &&
+            verifiedDur > 5.5)
+        if (wasProvisional) {
+          const rate = Math.max(0.1, c.speed?.rate || 1)
+          nextDuration = Number((verifiedDur / rate).toFixed(2))
+          nextSourceDuration = verifiedDur
+          nextDurationVerified = true
+        } else if (patch.durationVerified !== undefined && nextDurationVerified === undefined) {
+          nextDurationVerified = patch.durationVerified
+        }
+      }
+
+      return {
+        ...c,
+        ...(matchSrc && patch.newSrc ? { src: patch.newSrc } : {}),
+        ...(matchSrc && nextDuration !== c.duration ? { duration: nextDuration } : {}),
+        ...(matchSrc && nextSourceDuration !== c.sourceDuration ? { sourceDuration: nextSourceDuration } : {}),
+        ...(matchSrc && nextDurationVerified !== c.durationVerified ? { durationVerified: nextDurationVerified } : {}),
+        ...(nextChildren ? { compoundChildren: nextChildren } : {}),
+      }
+    })
+
+  return {
+    ...project,
+    media: project.media.map((m) => {
+      if (m.id !== assetId) return m
+      const shouldUpdateAssetDur =
+        verifiedDur !== undefined &&
+        (m.durationVerified === false ||
+          (isUploadedAsset && Math.abs(m.duration - 5) < 0.05 && verifiedDur > 5.5) ||
+          patch.durationVerified === true)
+      return {
+        ...m,
+        ...(patch.newSrc ? { src: patch.newSrc } : {}),
+        ...(shouldUpdateAssetDur ? { duration: verifiedDur, durationVerified: true } : {}),
+        ...(patch.durationVerified !== undefined && !shouldUpdateAssetDur
+          ? { durationVerified: patch.durationVerified }
+          : {}),
+        ...(patch.width && !m.width ? { width: patch.width } : {}),
+        ...(patch.height && !m.height ? { height: patch.height } : {}),
+        ...(patch.hasAudio !== undefined ? { hasAudio: patch.hasAudio } : {}),
+        ...(patch.storedLocally !== undefined ? { storedLocally: patch.storedLocally } : {}),
+        ...(patch.uploadStatus !== undefined ? { uploadStatus: patch.uploadStatus } : {}),
+        ...(patch.uploadProgress !== undefined ? { uploadProgress: patch.uploadProgress } : {}),
+      }
+    }),
+    tracks: project.tracks.map((tr) => ({
+      ...tr,
+      clips: updateClips(tr.clips),
+    })),
+  }
+}
+
 export function relinkMediaAsset(
   project: Project,
   mediaId: string,
@@ -1106,6 +1202,10 @@ export function relinkMediaAsset(
   newName?: string,
   newDuration?: number
 ): Project {
+  const cleanDur =
+    typeof newDuration === 'number' && Number.isFinite(newDuration) && newDuration > 0
+      ? Number(newDuration.toFixed(2))
+      : undefined
   return {
     ...project,
     media: project.media.map((m) =>
@@ -1114,7 +1214,8 @@ export function relinkMediaAsset(
             ...m,
             src: newSrc,
             name: newName || m.name,
-            duration: newDuration ?? m.duration,
+            duration: cleanDur ?? m.duration,
+            durationVerified: cleanDur !== undefined ? true : m.durationVerified,
             status: 'ready',
             errorMessage: undefined,
           }
@@ -1122,15 +1223,24 @@ export function relinkMediaAsset(
     ),
     tracks: project.tracks.map((tr) => ({
       ...tr,
-      clips: tr.clips.map((c) =>
-        c.mediaId === mediaId
-          ? {
-              ...c,
-              src: newSrc,
-              sourceDuration: newDuration ?? c.sourceDuration,
-            }
-          : c
-      ),
+      clips: tr.clips.map((c) => {
+        if (c.mediaId !== mediaId) return c
+        const wasProvisional =
+          cleanDur !== undefined &&
+          (c.durationVerified === false ||
+            (c.sourceDuration === undefined && (c.sourceStart || 0) === 0 && Math.abs(c.duration - 5) < 0.05 && cleanDur > 5.5))
+        return {
+          ...c,
+          src: newSrc,
+          sourceDuration: cleanDur ?? c.sourceDuration,
+          ...(wasProvisional
+            ? {
+                duration: Number((cleanDur! / Math.max(0.1, c.speed?.rate || 1)).toFixed(2)),
+                durationVerified: true,
+              }
+            : {}),
+        }
+      }),
     })),
   }
 }

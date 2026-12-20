@@ -71,6 +71,7 @@ interface PreviewCanvasProps {
   onOpenMaskGroup?: () => void
   onDuplicateSelected?: () => void
   onDeleteSelected?: () => void
+  onMediaMetadataResolved?: (src: string, meta: { duration: number; width?: number; height?: number }) => void
 }
 
 export function formatTimecode(sec: number, fps = 30): string {
@@ -117,6 +118,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onOpenMaskGroup,
   onDuplicateSelected,
   onDeleteSelected,
+  onMediaMetadataResolved,
 }) => {
   const isLegacy = uiPrefs?.uiMode === 'legacy'
   const [internalZoom, setInternalZoom] = useState<CanvasZoomMode>('fit')
@@ -154,8 +156,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     recordedUndo?: boolean
   } | null>(null)
 
-  const latestRef = useRef({ project, currentTime, selectedClipId: selectedClip?.id, snapGuides })
-  latestRef.current = { project, currentTime, selectedClipId: selectedClip?.id, snapGuides }
+  const latestRef = useRef({ project, currentTime, selectedClipId: selectedClip?.id, snapGuides, onMediaMetadataResolved })
+  latestRef.current = { project, currentTime, selectedClipId: selectedClip?.id, snapGuides, onMediaMetadataResolved }
 
   const redrawNow = () => {
     const c = canvasRef.current
@@ -217,10 +219,22 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             continue
           }
           const v = document.createElement('video')
+          const clipSrc = clip.src
+          const notifyVideoMeta = () => {
+            if (Number.isFinite(v.duration) && v.duration > 0) {
+              latestRef.current.onMediaMetadataResolved?.(clipSrc, {
+                duration: Number(v.duration.toFixed(2)),
+                width: v.videoWidth || undefined,
+                height: v.videoHeight || undefined,
+              })
+            }
+          }
           v.src = resolved
           if (!resolved.startsWith('blob:')) v.crossOrigin = 'anonymous'
           v.preload = 'auto'
           v.playsInline = true
+          v.addEventListener('loadedmetadata', notifyVideoMeta)
+          v.addEventListener('durationchange', notifyVideoMeta)
           v.addEventListener('loadeddata', redrawNow)
           v.addEventListener('seeked', redrawNow)
           v.addEventListener('canplay', redrawNow)
@@ -243,8 +257,18 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             continue
           }
           const a = document.createElement('audio')
+          const clipSrc = clip.src
+          const notifyAudioMeta = () => {
+            if (Number.isFinite(a.duration) && a.duration > 0) {
+              latestRef.current.onMediaMetadataResolved?.(clipSrc, {
+                duration: Number(a.duration.toFixed(2)),
+              })
+            }
+          }
           a.src = resolved
           a.preload = 'auto'
+          a.addEventListener('loadedmetadata', notifyAudioMeta)
+          a.addEventListener('durationchange', notifyAudioMeta)
           mediaCache.audios.set(clip.src, a)
         }
       }

@@ -22,6 +22,7 @@ import {
 } from './engine/audioEngine'
 import type { CatalogEffect, CatalogTextPreset } from './engine/catalog'
 import { createMediaCache, renderProjectFrame } from './engine/compositor'
+import { probeMediaMetadata } from './engine/mediaProbe'
 import {
   apiFetch,
   checkServerHealth,
@@ -34,6 +35,7 @@ import {
   saveProjectLocally,
   saveUiPreferences,
   uploadMediaWithProgress,
+  type UploadedMediaMeta,
 } from './engine/db'
 import {
   addAdjustmentLayerClip,
@@ -60,6 +62,7 @@ import {
   relinkMediaAsset,
   removeJunctionTransition,
   splitClipAtTime,
+  syncMediaAssetMetadata,
   uncompoundClipInProject,
   updateClipInProject,
   updateJunctionTransition,
@@ -88,32 +91,14 @@ import {
   type UiPreferences,
 } from './types/editor'
 
-async function probeMediaDuration(kind: 'video' | 'audio', src: string): Promise<number> {
-  if (typeof document === 'undefined') return 5
-  return new Promise<number>((resolve) => {
-    const el = document.createElement(kind)
-    let done = false
-    const finish = (val: number) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      try {
-        el.onloadedmetadata = null
-        el.onerror = null
-        el.removeAttribute('src')
-        el.load?.()
-      } catch {
-        // ignore cleanup in mocked DOM
-      }
-      resolve(val)
-    }
-    const timer = setTimeout(() => finish(5), 2500)
-    el.preload = 'metadata'
-    el.src = src
-    el.onloadedmetadata = () =>
-      finish(Number.isFinite(el.duration) && el.duration > 0 ? Number(el.duration.toFixed(2)) : 5)
-    el.onerror = () => finish(5)
-  })
+function resolveMediaKind(file: File): MediaAsset['kind'] {
+  if (file.type.startsWith('audio/')) return 'audio'
+  if (file.type.startsWith('image/')) return 'image'
+  if (file.type.startsWith('video/')) return 'video'
+  const ext = file.name.split('.').pop()?.toLowerCase() || ''
+  if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus'].includes(ext)) return 'audio'
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif'].includes(ext)) return 'image'
+  return 'video'
 }
 
 async function sampleVideoThumbnail(src: string, dur: number): Promise<{ thumb?: string; width?: number; height?: number }> {
@@ -767,7 +752,7 @@ export function App() {
         setTimelinePxPerSec((z) => Math.min(180, z + 14))
       } else if (mod && e.key === '-') {
         e.preventDefault()
-        setTimelinePxPerSec((z) => Math.max(24, z - 14))
+        setTimelinePxPerSec((z) => Math.max(1, z - 14))
       } else if (mod && e.key === 'ArrowLeft') {
         e.preventDefault()
         setCurrentTime((t) => Math.max(0, t - 1 / Math.max(1, project.fps)))
@@ -853,52 +838,76 @@ export function App() {
     commitProject,
   ])
 
-  const syncClipSourceAfterUpload = useCallback((assetId: string, oldSrc: string, newSrc: string) => {
-    if (!newSrc || oldSrc === newSrc) return
-    const rewriteClips = (clips: Clip[]): Clip[] =>
-      clips.map((c) => {
-        const matchSrc = c.mediaId === assetId || c.src === oldSrc
-        const nextChildren = c.compoundChildren ? rewriteClips(c.compoundChildren) : undefined
-        if (!matchSrc && !nextChildren) return c
-        return {
-          ...c,
-          ...(matchSrc ? { src: newSrc } : {}),
-          ...(nextChildren ? { compoundChildren: nextChildren } : {}),
-        }
-      })
+  const syncClipSourceAfterUpload = useCallback(
+    (assetId: string, oldSrc: string, newSrc: string, mediaMeta?: UploadedMediaMeta) => {
+      if ((!newSrc || oldSrc === newSrc) && !mediaMeta) return
+      setProject((prev) =>
+        syncMediaAssetMetadata(prev, assetId, {
+          oldSrc,
+          newSrc: newSrc && newSrc !== oldSrc ? newSrc : undefined,
+          duration: mediaMeta?.duration,
+          durationVerified: mediaMeta?.duration ? true : undefined,
+          width: mediaMeta?.width,
+          height: mediaMeta?.height,
+          hasAudio: mediaMeta?.hasAudio,
+          ...(newSrc && newSrc !== oldSrc
+            ? { storedLocally: true, uploadStatus: 'synced' as const, uploadProgress: 100 }
+            : {}),
+        })
+      )
+    },
+    []
+  )
 
-    setProject((prev) => ({
-      ...prev,
-      media: prev.media.map((m) =>
-        m.id === assetId
-          ? { ...m, src: newSrc, storedLocally: true, uploadStatus: 'synced', uploadProgress: 100 }
-          : m
-      ),
-      tracks: prev.tracks.map((tr) => ({
-        ...tr,
-        clips: rewriteClips(tr.clips),
-      })),
-    }))
-  }, [])
+  const handleMediaMetadataResolved = useCallback(
+    (src: string, meta: { duration: number; width?: number; height?: number }) => {
+      if (!Number.isFinite(meta.duration) || meta.duration <= 0) return
+      const cleanDur = Number(meta.duration.toFixed(2))
+      setProject((prev) => {
+        const asset = prev.media.find((m) => m.src === src)
+        if (!asset || (asset.origin || 'uploaded') !== 'uploaded') return prev
+        const needsDurHeal =
+          asset.durationVerified === false ||
+          (Math.abs(asset.duration - 5) < 0.05 && cleanDur > 5.5)
+        const hasUnverifiedClip = prev.tracks.some((tr) =>
+          tr.clips.some(
+            (c) =>
+              (c.mediaId === asset.id || c.src === src) &&
+              (c.durationVerified === false ||
+                (c.sourceDuration === undefined &&
+                  (c.sourceStart || 0) === 0 &&
+                  Math.abs(c.duration - 5) < 0.05 &&
+                  cleanDur > 5.5) ||
+                c.sourceDuration === undefined)
+          )
+        )
+        if (!needsDurHeal && !hasUnverifiedClip) return prev
+        return syncMediaAssetMetadata(prev, asset.id, {
+          duration: cleanDur,
+          durationVerified: needsDurHeal ? true : undefined,
+          width: meta.width,
+          height: meta.height,
+        })
+      })
+    },
+    []
+  )
 
   const handleImportFiles = async (files: FileList) => {
     const fileList = Array.from(files)
     for (const file of fileList) {
       const tempId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      const kind: MediaAsset['kind'] = file.type.startsWith('audio/')
-        ? 'audio'
-        : file.type.startsWith('image/')
-          ? 'image'
-          : 'video'
+      const kind = resolveMediaKind(file)
       const localUrl = URL.createObjectURL(file)
 
-      // Show asset immediately backed by local ObjectURL so editing doesn't block on network upload
+      // Show asset immediately backed by local ObjectURL while metadata is probed
       const readingAsset: MediaAsset = {
         id: tempId,
         name: file.name,
         kind,
         src: localUrl,
-        duration: 5,
+        duration: 0,
+        durationVerified: false,
         origin: 'uploaded',
         status: 'reading',
         uploadStatus: 'uploading',
@@ -910,11 +919,22 @@ export function App() {
 
       try {
         let dur = 5
+        let durationVerified = kind === 'image'
         let dims: { width?: number; height?: number } = {}
         const hasAudio = kind === 'audio' || kind === 'video'
 
         if (kind === 'video' || kind === 'audio') {
-          dur = await probeMediaDuration(kind, localUrl)
+          const probe = await probeMediaMetadata(kind, localUrl, file)
+          if (probe.verified && probe.duration && probe.duration > 0) {
+            dur = probe.duration
+            durationVerified = true
+          } else {
+            dur = 5
+            durationVerified = false
+          }
+          if (probe.width || probe.height) {
+            dims = { width: probe.width, height: probe.height }
+          }
         }
 
         let thumbnail: string | undefined
@@ -924,7 +944,7 @@ export function App() {
         } else if (kind === 'video') {
           const info = await sampleVideoThumbnail(localUrl, dur)
           thumbnail = info.thumb
-          dims = { width: info.width, height: info.height }
+          dims = { width: info.width || dims.width, height: info.height || dims.height }
         }
 
         const readyAsset: MediaAsset = {
@@ -933,6 +953,7 @@ export function App() {
           kind,
           src: localUrl,
           duration: dur,
+          durationVerified,
           width: dims.width,
           height: dims.height,
           thumbnail,
@@ -946,10 +967,20 @@ export function App() {
           createdAt: readingAsset.createdAt,
         }
 
-        commitProject((prev) => ({
-          ...prev,
-          media: prev.media.map((m) => (m.id === tempId ? readyAsset : m)),
-        }))
+        commitProject((prev) => {
+          const replaced = {
+            ...prev,
+            media: prev.media.map((m) => (m.id === tempId ? readyAsset : m)),
+          }
+          return durationVerified
+            ? syncMediaAssetMetadata(replaced, tempId, {
+                duration: dur,
+                durationVerified: true,
+                width: dims.width,
+                height: dims.height,
+              })
+            : replaced
+        })
         toast.success(`Đã nhập ${file.name} — có thể chỉnh sửa ngay`)
 
         // Extract lightweight waveform in background only up to 24MB so large videos don't freeze RAM
@@ -986,8 +1017,11 @@ export function App() {
         }).then((uploaded) => {
           if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
             registerLocalMediaBlobUrl(uploaded.url, localUrl)
-            syncClipSourceAfterUpload(tempId, localUrl, uploaded.url)
+            syncClipSourceAfterUpload(tempId, localUrl, uploaded.url, uploaded.mediaMeta)
           } else {
+            if (uploaded.mediaMeta) {
+              syncClipSourceAfterUpload(tempId, localUrl, localUrl, uploaded.mediaMeta)
+            }
             setProject((prev) => ({
               ...prev,
               media: prev.media.map((m) =>
@@ -1011,8 +1045,12 @@ export function App() {
   const handleRelinkMedia = async (assetId: string, file: File) => {
     const localUrl = URL.createObjectURL(file)
     let dur: number | undefined
-    if (file.type.startsWith('video/') || file.type.startsWith('audio/')) {
-      dur = await probeMediaDuration(file.type.startsWith('audio/') ? 'audio' : 'video', localUrl)
+    const kind = resolveMediaKind(file)
+    if (kind === 'video' || kind === 'audio') {
+      const probe = await probeMediaMetadata(kind, localUrl, file)
+      if (probe.verified && probe.duration && probe.duration > 0) {
+        dur = probe.duration
+      }
     }
     commitProject((prev) => relinkMediaAsset(prev, assetId, localUrl, file.name, dur))
     setBrokenMediaIds((prev) => prev.filter((id) => id !== assetId))
@@ -1021,7 +1059,7 @@ export function App() {
     void uploadMediaWithProgress(file, { localUrl }).then((uploaded) => {
       if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
         registerLocalMediaBlobUrl(uploaded.url, localUrl)
-        syncClipSourceAfterUpload(assetId, localUrl, uploaded.url)
+        syncClipSourceAfterUpload(assetId, localUrl, uploaded.url, uploaded.mediaMeta)
       }
     })
   }
@@ -1031,12 +1069,32 @@ export function App() {
       toast.error('Tệp này đang bị lỗi, hãy liên kết lại trước khi thêm')
       return
     }
+    if (asset.status === 'reading') {
+      toast.info('Đang đọc thời lượng tệp gốc, vui lòng chờ giây lát...')
+      return
+    }
     const targetType: TrackType = asset.kind === 'audio' ? 'audio' : 'video'
     let track = project.tracks.find((t) => t.type === targetType)
     if (!track) {
       const withTrack = addTrackToProject(project, targetType)
       track = withTrack.tracks[withTrack.tracks.length - 1]
     }
+
+    let effectiveDuration = asset.duration > 0 ? asset.duration : 5
+    let durationVerified = asset.kind === 'image' ? true : asset.durationVerified !== false
+    if (asset.kind === 'video' || asset.kind === 'audio') {
+      const cachedEl =
+        asset.kind === 'video'
+          ? mediaCacheRef.current.videos.get(asset.src)
+          : mediaCacheRef.current.audios.get(asset.src)
+      if (cachedEl && Number.isFinite(cachedEl.duration) && cachedEl.duration > 0) {
+        if (!durationVerified || (Math.abs(effectiveDuration - 5) < 0.05 && cachedEl.duration > 5.5)) {
+          effectiveDuration = Number(cachedEl.duration.toFixed(2))
+          durationVerified = true
+        }
+      }
+    }
+
     const lastEnd = track.clips.reduce((acc, c) => Math.max(acc, c.start + c.duration), 0)
     const clip = createDefaultClip({
       id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1046,7 +1104,9 @@ export function App() {
       mediaId: asset.id,
       src: asset.src,
       start: Number(lastEnd.toFixed(2)),
-      duration: asset.duration || 5,
+      duration: effectiveDuration,
+      sourceDuration: durationVerified ? effectiveDuration : undefined,
+      durationVerified,
       waveform: asset.waveform,
     })
 
@@ -1060,6 +1120,12 @@ export function App() {
         ...prev,
         originalWidth: nextOriginalW,
         originalHeight: nextOriginalH,
+        media:
+          durationVerified && effectiveDuration !== asset.duration
+            ? prev.media.map((m) =>
+                m.id === asset.id ? { ...m, duration: effectiveDuration, durationVerified: true } : m
+              )
+            : prev.media,
         tracks: tracks.map((t) => (t.id === track!.id ? { ...t, clips: [...t.clips, clip] } : t)),
       }
     })
@@ -1871,6 +1937,7 @@ export function App() {
             onBeginUndoStep={() => { setPast((h) => [...h.slice(-39), project]); setFuture([]) }}
             onUpdateClip={handleUpdateClip}
             onSelectClip={selectSingleClip}
+            onMediaMetadataResolved={handleMediaMetadataResolved}
           />
           {!isMobile && (
             <InspectorPanel
@@ -2162,6 +2229,7 @@ export function App() {
             onOpenMaskGroup={() => handleChangeInspectorGroup('basic')}
             onDuplicateSelected={handleDuplicateClip}
             onDeleteSelected={() => handleDeleteClip(false)}
+            onMediaMetadataResolved={handleMediaMetadataResolved}
           />
 
           {!isMobile && (

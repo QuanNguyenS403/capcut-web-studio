@@ -53,6 +53,7 @@ import {
 import { generateProceduralVideoImage, generateSpeechCadenceWav, generateSfxUrl, type ProceduralVideoTheme } from '../../engine/sampleGenerator'
 import { requestServerTts, uploadMediaLocally } from '../../engine/db'
 import { extractAudioWaveformPeaks } from '../../engine/audioEngine'
+import { formatAssetDurationBadge, probeMediaMetadata } from '../../engine/mediaProbe'
 import type { Clip, MediaAsset, Project, TextStyleConfig, TranscriptWord, UiPreferences } from '../../types/editor'
 
 export type SidebarTab =
@@ -423,12 +424,10 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
         const uploaded = await uploadMediaLocally(file)
         let dur = 4
         try {
-          dur = await new Promise<number>((resolve) => {
-            const a = document.createElement('audio')
-            a.src = uploaded.url
-            a.onloadedmetadata = () => resolve(Number.isFinite(a.duration) && a.duration > 0 ? Number(a.duration.toFixed(2)) : 4)
-            a.onerror = () => resolve(4)
-          })
+          const probed = await probeMediaMetadata('audio', uploaded.url, file)
+          if (probed.verified && probed.duration && probed.duration > 0) {
+            dur = probed.duration
+          }
         } catch {}
         const peaks = await extractAudioWaveformPeaks(uploaded.url, 48)
         const asset: MediaAsset = {
@@ -559,7 +558,7 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                   {media.map((asset) => (
                     <div key={asset.id} className="rounded-lg bg-[#222227] border border-white/[0.08] p-1.5 flex items-center justify-between gap-1">
                       <span className="text-[11px] text-zinc-200 truncate">{asset.name}</span>
-                      <button onClick={() => onInsertMediaToTimeline(asset)} className="cursor-pointer w-5 h-5 rounded bg-[#00E5FF] text-[#111113] flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
+                      <button onClick={() => onInsertMediaToTimeline(asset)} disabled={asset.status === 'error' || asset.status === 'reading'} className="cursor-pointer disabled:opacity-35 w-5 h-5 rounded bg-[#00E5FF] text-[#111113] flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
                     </div>
                   ))}
                 </div>
@@ -822,7 +821,7 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                             {asset.thumbnail ? (
                               <img src={asset.thumbnail} alt={asset.name} className="w-full h-full object-cover" />
                             ) : asset.kind === 'video' ? (
-                              <video src={asset.src} className="w-full h-full object-cover" muted />
+                              <video src={asset.src} preload="metadata" className="w-full h-full object-cover" muted />
                             ) : (
                               <Volume2 className="w-5 h-5 text-[#00C4CC]" />
                             )}
@@ -875,7 +874,7 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                               </span>
                             )}
                             <span className="absolute bottom-1 left-1 px-1 py-0.2 rounded bg-black/75 text-[9px] font-mono text-white">
-                              {asset.duration.toFixed(1)}s
+                              {asset.status === 'reading' ? '...' : formatAssetDurationBadge(asset.duration)}
                             </span>
                             {onDeleteMediaAsset && (
                               <button
@@ -899,9 +898,9 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                               <button
                                 type="button"
                                 onClick={() => onInsertMediaToTimeline(asset)}
-                                disabled={isError}
+                                disabled={isError || asset.status === 'reading'}
                                 aria-label={`Thêm ${asset.name} vào timeline`}
-                                title="Thêm vào timeline"
+                                title={asset.status === 'reading' ? 'Đang đọc thời lượng tệp...' : 'Thêm vào timeline'}
                                 className="cursor-pointer disabled:opacity-35 w-5 h-5 rounded bg-[#00C4CC] text-white flex items-center justify-center hover:brightness-110"
                               >
                                 <Plus className="w-3.5 h-3.5" />
