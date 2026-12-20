@@ -78,12 +78,13 @@ describe('Stabilizer Robustness & Long-Video Scaling', () => {
     const rMinLong = computeStabilizeSmoothRadius('minimal', 0.8)
     const rRecLong = computeStabilizeSmoothRadius('recommended', 0.8)
     const rMaxLong = computeStabilizeSmoothRadius('most_stable', 0.8)
+    expect(rMinLong).toBeGreaterThanOrEqual(2)
     expect(rMinLong).toBeLessThan(rRecLong)
     expect(rRecLong).toBeLessThan(rMaxLong)
     expect(rMaxLong).toBeLessThan(rMax6)
   })
 
-  it('smooths 10-minute (600s, 480-sample) shake consistently without over-smoothing slow pans', () => {
+  it('smooths 10-minute (600s, 480-sample) shake consistently across all 3 levels without over-smoothing slow pans', () => {
     const w = 96
     const h = 54
     const n = 480
@@ -97,16 +98,81 @@ describe('Stabilizer Robustness & Long-Video Scaling', () => {
       frames.push(makeTexturedFrame(w, h, panX + jitterX, jitterY, t))
     }
 
-    const traj = analyzeLumaFramesStabilize(frames, 'recommended', 'long-10m-key')
-    expect(traj.times.length).toBe(480)
-    expect(traj.sourceStart).toBe(0)
-    expect(traj.sourceEnd).toBe(600)
-    expect(traj.cropScale).toBeGreaterThan(1.07)
-    expect(traj.cropScale).toBeLessThanOrEqual(1.6)
-    // Jitter is actively corrected while bounded cleanly
-    const maxAbsDx = Math.max(...traj.dx.map((v) => Math.abs(v)))
-    expect(maxAbsDx).toBeGreaterThan(0.01)
-    expect(maxAbsDx).toBeLessThanOrEqual(0.085)
+    const minTraj = analyzeLumaFramesStabilize(frames, 'minimal', 'long-10m-min')
+    const recTraj = analyzeLumaFramesStabilize(frames, 'recommended', 'long-10m-rec')
+    const maxTraj = analyzeLumaFramesStabilize(frames, 'most_stable', 'long-10m-max')
+
+    expect(recTraj.times.length).toBe(480)
+    expect(recTraj.sourceStart).toBe(0)
+    expect(recTraj.sourceEnd).toBe(600)
+    expect(recTraj.cropScale).toBeGreaterThan(1.07)
+    expect(recTraj.cropScale).toBeLessThanOrEqual(1.6)
+
+    // All three levels (including minimal at 0.8 fps) must actively attenuate ±3px (~0.031 normalized) shake
+    const maxAbsMinDx = Math.max(...minTraj.dx.map((v) => Math.abs(v)))
+    const maxAbsRecDx = Math.max(...recTraj.dx.map((v) => Math.abs(v)))
+    const maxAbsMaxDx = Math.max(...maxTraj.dx.map((v) => Math.abs(v)))
+    expect(maxAbsMinDx).toBeGreaterThan(0.015)
+    expect(maxAbsRecDx).toBeGreaterThan(0.02)
+    expect(maxAbsMaxDx).toBeGreaterThan(0.025)
+    expect(maxAbsRecDx).toBeLessThanOrEqual(0.085)
+  })
+
+  it('ignores previously poisoned 2-frame all-zero IndexedDB fallback entries and heals on retry', async () => {
+    const proj = createBlankProject('16:9', 'Heal Poisoned Cache')
+    const clip = createDefaultClip({
+      id: 'vid-poisoned',
+      trackId: proj.tracks[0].id,
+      name: 'Poisoned.mp4',
+      kind: 'video',
+      mediaId: 'med-poisoned',
+      src: '',
+      start: 0,
+      duration: 5,
+    })
+
+    mockLoadIdbCacheEntry.mockResolvedValueOnce({
+      key: 'media:med-poisoned::recommended',
+      level: 'recommended',
+      sourceStart: 0,
+      sourceEnd: 5,
+      cropScale: 1.07,
+      times: [0, 5],
+      dx: [0, 0],
+      dy: [0, 0],
+      da: [0, 0],
+      ds: [1.07, 1.07],
+      updatedAt: new Date().toISOString(),
+    } as any)
+
+    const cache = createMediaCache()
+    await analyzeClipStabilize(clip, proj, cache, 'recommended')
+    // Must not promote poisoned 2-frame zero entry into memory cache or re-save fallback
+    expect(getCachedStabilizeTrajectory(clip, 'recommended')).toBeNull()
+    expect(mockSaveIdbCacheEntry).not.toHaveBeenCalled()
+  })
+
+  it('aborts in-flight analyzeClipStabilize cleanly when AbortSignal triggers without caching partial frames', async () => {
+    const proj = createBlankProject('16:9', 'Abort Test')
+    const clip = createDefaultClip({
+      id: 'vid-abort',
+      trackId: proj.tracks[0].id,
+      name: 'Abort.mp4',
+      kind: 'video',
+      mediaId: 'med-abort',
+      src: '/api/media/abort.mp4',
+      start: 0,
+      duration: 4,
+    })
+    const cache = createMediaCache()
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(
+      analyzeClipStabilize(clip, proj, cache, 'recommended', undefined, { signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mockSaveIdbCacheEntry).not.toHaveBeenCalled()
+    expect(getCachedStabilizeTrajectory(clip, 'recommended')).toBeNull()
   })
 
   it('does NOT save all-zero fallback trajectory to IndexedDB or memory cache when frames.length < 2', async () => {

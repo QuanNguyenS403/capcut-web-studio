@@ -242,6 +242,7 @@ export function App() {
   const lastSavedRevisionRef = useRef<number>(project.revision || 1)
   const skipNextAutoSaveRef = useRef<boolean>(true)
   const stabilizeReqRef = useRef<Record<string, number>>({})
+  const stabilizeAbortRef = useRef<Record<string, AbortController>>({})
 
   const duration = useMemo(() => getProjectDuration(project), [project])
   const selectedMatch = useMemo(() => findClip(project, selectedClipId), [project, selectedClipId])
@@ -1682,6 +1683,8 @@ export function App() {
       const level = levelOverride || clip.stabilizeConfig?.level || 'recommended'
       const reqToken = (stabilizeReqRef.current[clip.id] || 0) + 1
       stabilizeReqRef.current[clip.id] = reqToken
+      stabilizeAbortRef.current[clip.id]?.abort()
+      delete stabilizeAbortRef.current[clip.id]
 
       if (!enabled) {
         commitProject((prev) =>
@@ -1717,30 +1720,40 @@ export function App() {
         }))
       )
 
+      const controller = new AbortController()
+      stabilizeAbortRef.current[clip.id] = controller
+
       try {
         let lastPct = 5
-        const traj = await analyzeClipStabilize(clip, project, mediaCacheRef.current, level, (pct) => {
-          if (stabilizeReqRef.current[clip.id] !== reqToken) return
-          if (pct - lastPct < 10 && pct < 100) return
-          lastPct = pct
-          setProject((prev) =>
-            updateClipInProject(prev, clip.id, (c) => {
-              if (!c.stabilizeConfig?.enabled || c.stabilizeConfig.level !== level) return c
-              return {
-                ...c,
-                stabilize: true,
-                stabilizeConfig: {
-                  ...c.stabilizeConfig,
-                  enabled: true,
-                  level,
-                  progress: pct,
-                  status: pct >= 100 ? 'ready' : 'analyzing',
-                  cacheKey: targetKey,
-                },
-              }
-            })
-          )
-        })
+        const traj = await analyzeClipStabilize(
+          clip,
+          project,
+          mediaCacheRef.current,
+          level,
+          (pct) => {
+            if (stabilizeReqRef.current[clip.id] !== reqToken) return
+            if (pct - lastPct < 10 && pct < 100) return
+            lastPct = pct
+            setProject((prev) =>
+              updateClipInProject(prev, clip.id, (c) => {
+                if (!c.stabilizeConfig?.enabled || c.stabilizeConfig.level !== level) return c
+                return {
+                  ...c,
+                  stabilize: true,
+                  stabilizeConfig: {
+                    ...c.stabilizeConfig,
+                    enabled: true,
+                    level,
+                    progress: pct,
+                    status: pct >= 100 ? 'ready' : 'analyzing',
+                    cacheKey: targetKey,
+                  },
+                }
+              })
+            )
+          },
+          { signal: controller.signal }
+        )
         if (stabilizeReqRef.current[clip.id] !== reqToken) return
         setProject((prev) =>
           updateClipInProject(prev, clip.id, (c) => {
@@ -1764,6 +1777,7 @@ export function App() {
         toast.success(`Đã ổn định video (${Math.round(traj.cropScale * 100)}% khung bù viền)`)
       } catch (err) {
         if (stabilizeReqRef.current[clip.id] !== reqToken) return
+        if (err instanceof DOMException && err.name === 'AbortError') return
         setProject((prev) =>
           updateClipInProject(prev, clip.id, (c) => ({
             ...c,

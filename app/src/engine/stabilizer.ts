@@ -167,12 +167,20 @@ export function computeStabilizeSampleCount(durationSec: number): number {
 export function computeStabilizeSmoothRadius(level: StabilizeLevel, sampleFps: number): number {
   const fps = Math.max(0.2, Math.min(60, Number.isFinite(sampleFps) && sampleFps > 0 ? sampleFps : 6))
   if (level === 'minimal') {
-    return Math.max(0.75, Math.min(48, 0.5 * fps))
+    return Math.max(2.0, Math.min(48, 0.5 * fps))
   }
   if (level === 'most_stable') {
-    return Math.max(2.0, Math.min(48, 1.85 * fps))
+    return Math.max(6.0, Math.min(48, 1.85 * fps))
   }
-  return Math.max(1.25, Math.min(48, 1.0 * fps))
+  return Math.max(3.5, Math.min(48, 1.0 * fps))
+}
+
+function isFallbackZeroTrajectory(traj: StabilizeTrajectory | null | undefined): boolean {
+  if (!traj || !Array.isArray(traj.times) || traj.times.length === 0) return true
+  if (traj.times.length <= 2 && traj.dx.every((v) => v === 0) && traj.dy.every((v) => v === 0) && traj.da.every((v) => v === 0)) {
+    return true
+  }
+  return false
 }
 
 function gaussianSmooth(arr: number[], radius: number): number[] {
@@ -335,14 +343,16 @@ async function seekDetachedVideo(video: HTMLVideoElement, targetSec: number): Pr
   if (Math.abs(video.currentTime - clamped) < 0.015 && video.readyState >= 2) return
   await new Promise<void>((resolve) => {
     let done = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const finish = () => {
       if (done) return
       done = true
+      if (timer !== undefined) clearTimeout(timer)
       video.removeEventListener('seeked', finish)
       resolve()
     }
     video.addEventListener('seeked', finish, { once: true })
-    setTimeout(finish, 600)
+    timer = setTimeout(finish, 600)
     try {
       video.currentTime = clamped
     } catch {
@@ -403,8 +413,14 @@ export async function analyzeClipStabilize(
   project: Project,
   mediaCache: MediaElementCache,
   level: StabilizeLevel,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  options?: { signal?: AbortSignal }
 ): Promise<StabilizeTrajectory> {
+  const signal = options?.signal
+  if (signal?.aborted) {
+    throw new DOMException('Stabilize analysis aborted', 'AbortError')
+  }
+
   const key = getStabilizeCacheKey(clip, level)
   const cachedMem = memoryStabilizeCache.get(key)
   if (cachedMem) {
@@ -413,7 +429,7 @@ export async function analyzeClipStabilize(
   }
 
   const cachedIdb = await loadIdbCacheEntry<StabilizeTrajectory>(key)
-  if (cachedIdb && Array.isArray(cachedIdb.times) && cachedIdb.times.length > 0) {
+  if (cachedIdb && !isFallbackZeroTrajectory(cachedIdb)) {
     memoryStabilizeCache.set(key, cachedIdb)
     onProgress?.(100)
     return cachedIdb
@@ -421,6 +437,15 @@ export async function analyzeClipStabilize(
 
   onProgress?.(4)
   const opened = clip.src ? await openAnalysisVideoElement(clip.src, mediaCache) : null
+  if (signal?.aborted) {
+    if (opened?.owned) {
+      try {
+        opened.video.removeAttribute('src')
+        opened.video.load?.()
+      } catch {}
+    }
+    throw new DOMException('Stabilize analysis aborted', 'AbortError')
+  }
   const frames: LumaFrame[] = []
 
   if (opened && typeof document !== 'undefined') {
@@ -444,12 +469,25 @@ export async function analyzeClipStabilize(
 
       if (ctx) {
         for (let i = 0; i < sampleCount; i++) {
+          if (signal?.aborted) {
+            throw new DOMException('Stabilize analysis aborted', 'AbortError')
+          }
           const t = startSec + (i / Math.max(1, sampleCount - 1)) * span
           await seekDetachedVideo(video, t)
-          ctx.clearRect(0, 0, tw, th)
-          ctx.drawImage(video, 0, 0, tw, th)
-          const img = ctx.getImageData(0, 0, tw, th)
-          frames.push({ time: t, width: tw, height: th, luma: rgbaToLuma(img.data, tw, th) })
+          if (signal?.aborted) {
+            throw new DOMException('Stabilize analysis aborted', 'AbortError')
+          }
+          try {
+            ctx.clearRect(0, 0, tw, th)
+            ctx.drawImage(video, 0, 0, tw, th)
+            const img = ctx.getImageData(0, 0, tw, th)
+            frames.push({ time: t, width: tw, height: th, luma: rgbaToLuma(img.data, tw, th) })
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'SecurityError') {
+              throw err
+            }
+            break
+          }
           onProgress?.(Math.min(96, Math.round(((i + 1) / sampleCount) * 92) + 4))
         }
       }
@@ -498,7 +536,7 @@ export async function hydrateStabilizeCacheForProject(project: Project): Promise
       const key = getStabilizeCacheKey(clip, level)
       loads.push(
         loadIdbCacheEntry<StabilizeTrajectory>(key).then((entry) => {
-          if (entry && Array.isArray(entry.times) && entry.times.length > 0) {
+          if (entry && !isFallbackZeroTrajectory(entry)) {
             memoryStabilizeCache.set(key, entry)
             hydrated = true
           }

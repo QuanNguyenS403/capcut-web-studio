@@ -497,7 +497,7 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
                               borderColor: makeup.lipstick.finish === fin ? 'var(--cc-accent)' : 'var(--cc-border)',
                               backgroundColor: makeup.lipstick.finish === fin ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface-muted)',
                             }}
-                            className="cursor-pointer py-1 px-1 rounded-md border text-[9px] font-semibold"
+                            className="cursor-pointer py-1 px-1 rounded-md border text-[9px] font-semibold leading-tight text-center"
                           >
                             {lbl}
                           </button>
@@ -527,7 +527,7 @@ export const RetouchPanel: React.FC<RetouchPanelProps> = ({
                               borderColor: makeup.blush.style === st ? 'var(--cc-accent)' : 'var(--cc-border)',
                               backgroundColor: makeup.blush.style === st ? 'rgba(0,196,204,0.16)' : 'var(--cc-surface-muted)',
                             }}
-                            className="cursor-pointer py-1 px-1 rounded-md border text-[9px] font-semibold"
+                            className="cursor-pointer py-1 px-1 rounded-md border text-[9px] font-semibold leading-tight text-center"
                           >
                             {lbl}
                           </button>
