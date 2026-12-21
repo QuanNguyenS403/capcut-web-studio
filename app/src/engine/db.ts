@@ -325,15 +325,23 @@ const MEDIA_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 const MEDIA_UPLOAD_CONCURRENCY = 4
 const DEFAULT_UPLOAD_TIMEOUT_MS = 45_000
 const localMediaBlobAliases = new Map<string, string>()
+const remoteMediaUrlAliases = new Map<string, string>()
 
 export function registerLocalMediaBlobUrl(remoteUrl: string, localBlobUrl: string): void {
   if (!remoteUrl || !localBlobUrl || remoteUrl === localBlobUrl) return
   localMediaBlobAliases.set(remoteUrl, localBlobUrl)
+  remoteMediaUrlAliases.set(localBlobUrl, remoteUrl)
 }
 
 export function resolveFastMediaSrc(src: string): string {
   if (!src) return src
   return localMediaBlobAliases.get(src) || src
+}
+
+export function resolveServerMediaUrl(src: string): string {
+  if (!src) return src
+  if (src.startsWith('/api/media/')) return src
+  return remoteMediaUrlAliases.get(src) || src
 }
 
 export function getCanonicalMediaKey(clip: { mediaId?: string; src?: string }): string {
@@ -371,6 +379,7 @@ export async function loadIdbCacheEntry<T>(key: string): Promise<T | null> {
 
 export function clearLocalMediaBlobAliases(): void {
   localMediaBlobAliases.clear()
+  remoteMediaUrlAliases.clear()
 }
 
 export async function xhrPostBinary(
@@ -738,4 +747,43 @@ export async function checkServerHealth(): Promise<{
     // offline
   }
   return { online: false, ffmpegAvailable: false }
+}
+
+export interface ServerVidstabMotionPayload {
+  width: number
+  height: number
+  aspect: number
+  fps: number
+  times: number[]
+  relX: number[]
+  relY: number[]
+  relA: number[]
+  confidence: number[]
+  source: 'ffmpeg-vidstab'
+}
+
+export async function requestServerStabilizeAnalysis(
+  src: string,
+  signal?: AbortSignal
+): Promise<ServerVidstabMotionPayload | null> {
+  const serverSrc = resolveServerMediaUrl(src)
+  if (!serverSrc || !serverSrc.startsWith('/api/media/')) return null
+  if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '')) return null
+  try {
+    const res = await apiFetch(`${API_BASE}/stabilize/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({ src: serverSrc }),
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { supported?: boolean; motion?: ServerVidstabMotionPayload }
+    if (!data?.supported || !data.motion || !Array.isArray(data.motion.times) || data.motion.times.length < 2) {
+      return null
+    }
+    return data.motion
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') throw err
+    return null
+  }
 }

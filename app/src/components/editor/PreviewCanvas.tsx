@@ -315,7 +315,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             v.volume = Math.max(0, Math.min(1, effVol / 100))
             v.playbackRate = getEffectiveAudioRate(clip)
             if (active) {
-              if (!v.seeking && Math.abs(v.currentTime - targetSrcTime) > (isPlaying ? 0.45 : 0.04)) {
+              if (!v.seeking && Math.abs(v.currentTime - targetSrcTime) > (isPlaying ? 0.18 : 0.04)) {
                 try { v.currentTime = targetSrcTime } catch {}
               }
               if (isPlaying && v.paused) v.play()?.catch?.(() => {})

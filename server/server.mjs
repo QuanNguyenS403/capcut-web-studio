@@ -514,6 +514,227 @@ export function createCapCutServer(options = {}) {
     })
   }
 
+  let cachedVidstabSupport = null
+  function checkVidstabSupport() {
+    if (cachedVidstabSupport !== null) return Promise.resolve(cachedVidstabSupport)
+    return new Promise((resolve) => {
+      const proc = spawn('ffmpeg', ['-hide_banner', '-filters'], { windowsHide: true })
+      let out = ''
+      proc.stdout.on('data', (d) => { out += d.toString() })
+      proc.on('error', () => {
+        cachedVidstabSupport = false
+        resolve(false)
+      })
+      proc.on('close', (code) => {
+        const ok = code === 0 && out.includes('vidstabdetect') && out.includes('vidstabtransform')
+        cachedVidstabSupport = ok
+        resolve(ok)
+      })
+    })
+  }
+
+  function runProcess(bin, args, opts = {}) {
+    const timeoutMs = opts.timeoutMs || 60_000
+    return new Promise((resolve, reject) => {
+      const p = spawn(bin, args, { windowsHide: true, cwd: opts.cwd })
+      let stdout = ''
+      let stderr = ''
+      let timedOut = false
+      const timer = setTimeout(() => {
+        timedOut = true
+        try { p.kill('SIGKILL') } catch {}
+      }, timeoutMs)
+      p.stdout.on('data', (d) => { stdout += d.toString() })
+      p.stderr.on('data', (d) => {
+        if (stderr.length < 256 * 1024) stderr += d.toString()
+      })
+      p.on('error', (err) => {
+        clearTimeout(timer)
+        reject(err)
+      })
+      p.on('close', (code) => {
+        clearTimeout(timer)
+        if (timedOut) reject(new Error(`${bin} timed out after ${timeoutMs}ms`))
+        else if (code === 0) resolve({ stdout, stderr })
+        else reject(new Error(`${bin} exited ${code}: ${stderr.slice(-400)}`))
+      })
+    })
+  }
+
+  const stabilizeMemoryCache = new Map()
+
+  async function analyzeVideoMotionWithVidstab(ws, safeName, videoPath) {
+    const cacheKey = `${ws.id}:${safeName}`
+    if (stabilizeMemoryCache.has(cacheKey)) {
+      return stabilizeMemoryCache.get(cacheKey)
+    }
+    const cacheFile = safeResolve(ws.mediaDir, `.stab-${safeName}.json`)
+    if (fs.existsSync(cacheFile)) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'))
+        if (cached && Array.isArray(cached.times) && cached.times.length >= 2) {
+          stabilizeMemoryCache.set(cacheKey, cached)
+          return cached
+        }
+      } catch {}
+    }
+
+    const ffprobeMeta = await new Promise((resolve) => {
+      const proc = spawn(
+        'ffprobe',
+        ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate,r_frame_rate,duration:format=duration', '-of', 'json', videoPath],
+        { windowsHide: true }
+      )
+      let out = ''
+      const timer = setTimeout(() => { try { proc.kill() } catch {}; resolve(null) }, 8000)
+      proc.stdout.on('data', (d) => { out += d.toString() })
+      proc.on('error', () => { clearTimeout(timer); resolve(null) })
+      proc.on('close', (code) => {
+        clearTimeout(timer)
+        if (code !== 0) return resolve(null)
+        try {
+          const parsed = JSON.parse(out)
+          const st = parsed?.streams?.[0] || {}
+          const w = Number(st.width) || 640
+          const h = Number(st.height) || 360
+          const parseRate = (raw) => {
+            const parts = String(raw || '').split('/')
+            if (parts.length === 2) {
+              const num = Number(parts[0])
+              const den = Number(parts[1])
+              if (num > 0 && den > 0) return num / den
+            }
+            const n = Number(raw)
+            return Number.isFinite(n) && n > 0 ? n : 0
+          }
+          const fps = parseRate(st.avg_frame_rate) || parseRate(st.r_frame_rate) || 30
+          const dur = Number(st.duration) || Number(parsed?.format?.duration) || 0
+          resolve({ w, h, fps: Math.max(5, Math.min(120, fps)), dur })
+        } catch {
+          resolve(null)
+        }
+      })
+    })
+
+    const srcW = ffprobeMeta?.w || 640
+    const srcH = ffprobeMeta?.h || 360
+    const safeFps = ffprobeMeta?.fps || 30
+    const analysisW = Math.max(160, Math.min(480, srcW - (srcW % 2)))
+    const rawH = Math.round((analysisW * srcH) / Math.max(1, srcW))
+    const analysisH = Math.max(90, rawH - (rawH % 2))
+
+    const jobId = crypto.randomBytes(5).toString('hex')
+    const jobDir = safeResolve(ws.exportsDir, `.vstab-job-${jobId}`)
+    fs.mkdirSync(jobDir, { recursive: true })
+    try {
+      const trfPath = path.join(jobDir, 'trf.trf')
+      const pass1 = await runProcess(
+        'ffmpeg',
+        [
+          '-y',
+          '-i', videoPath,
+          '-vf', `showinfo,scale=${analysisW}:${analysisH},vidstabdetect=shakiness=8:accuracy=15:mincontrast=0.12:fileformat=ascii:result=trf.trf`,
+          '-an',
+          '-f', 'null',
+          '-',
+        ],
+        { cwd: jobDir, timeoutMs: 45_000 }
+      )
+
+      if (!fs.existsSync(trfPath)) {
+        throw new Error('vidstabdetect did not emit transforms file')
+      }
+
+      const ptsTimes = []
+      const ptsRx = /pts_time:\s*([0-9.+-]+)/g
+      let m
+      while ((m = ptsRx.exec(pass1.stderr)) !== null) {
+        const val = Number(m[1])
+        if (Number.isFinite(val)) ptsTimes.push(val)
+      }
+
+      const trfText = fs.readFileSync(trfPath, 'utf8')
+      const fieldCounts = []
+      const frameRx = /^Frame\s+\d+\s+\(List\s+(\d+)/gm
+      while ((m = frameRx.exec(trfText)) !== null) {
+        fieldCounts.push(Number(m[1]) || 0)
+      }
+      const frameCount = Math.max(fieldCounts.length, ptsTimes.length)
+      if (frameCount < 2) {
+        throw new Error('Too few frames detected for video stabilization')
+      }
+
+      await runProcess(
+        'ffmpeg',
+        [
+          '-y',
+          '-f', 'lavfi',
+          '-i', `color=c=black:s=${analysisW}x${analysisH}:r=${safeFps.toFixed(3)}`,
+          '-frames:v', String(frameCount),
+          '-vf', 'vidstabtransform=input=trf.trf:smoothing=10:optzoom=0:debug=true',
+          '-an',
+          '-f', 'null',
+          '-',
+        ],
+        { cwd: jobDir, timeoutMs: 25_000 }
+      )
+
+      const gmPath = path.join(jobDir, 'global_motions.trf')
+      if (!fs.existsSync(gmPath)) {
+        throw new Error('vidstabtransform did not emit global_motions.trf')
+      }
+
+      const gmLines = fs
+        .readFileSync(gmPath, 'utf8')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('#'))
+
+      const times = []
+      const relX = []
+      const relY = []
+      const relA = []
+      const confidence = []
+      const count = Math.min(frameCount, gmLines.length)
+
+      for (let i = 0; i < count; i++) {
+        const parts = gmLines[i].split(/\s+/).map(Number)
+        const gx = Number.isFinite(parts[1]) ? parts[1] : 0
+        const gy = Number.isFinite(parts[2]) ? parts[2] : 0
+        const ga = Number.isFinite(parts[3]) ? parts[3] : 0
+        const t = ptsTimes[i] !== undefined ? Number(ptsTimes[i].toFixed(4)) : Number((i / safeFps).toFixed(4))
+        times.push(t)
+        relX.push(i === 0 ? 0 : Number((-gx / analysisW).toFixed(6)))
+        relY.push(i === 0 ? 0 : Number((-gy / analysisH).toFixed(6)))
+        relA.push(i === 0 ? 0 : Number(ga.toFixed(6)))
+        const fields = fieldCounts[i] ?? 0
+        confidence.push(i === 0 ? 1 : fields >= 4 ? 1 : fields > 0 ? 0.45 : 0)
+      }
+
+      const result = {
+        width: srcW,
+        height: srcH,
+        aspect: Number((srcW / Math.max(1, srcH)).toFixed(4)),
+        fps: Number(safeFps.toFixed(2)),
+        times,
+        relX,
+        relY,
+        relA,
+        confidence,
+        source: 'ffmpeg-vidstab',
+      }
+      stabilizeMemoryCache.set(cacheKey, result)
+      try {
+        fs.writeFileSync(cacheFile, JSON.stringify(result), 'utf8')
+      } catch {}
+      return result
+    } finally {
+      try {
+        fs.rmSync(jobDir, { recursive: true, force: true })
+      } catch {}
+    }
+  }
+
   function checkFfmpeg() {
     return new Promise((resolve) => {
       const proc = spawn('ffmpeg', ['-version'], { windowsHide: true })
@@ -1097,6 +1318,36 @@ export function createCapCutServer(options = {}) {
           securityHeaders,
           sendJson,
         })
+        return
+      }
+
+      if (pathname === '/api/stabilize/analyze' && req.method === 'POST') {
+        const ws = resolveRequestWorkspace(req, url)
+        const body = await readJsonBody(req)
+        const rawSrc = String(body?.src || '').trim()
+        const cleanPath = rawSrc.split('?')[0]
+        if (!cleanPath.startsWith('/api/media/')) {
+          sendJson(res, 400, { error: 'Expected /api/media/<filename> source URL' })
+          return
+        }
+        const safeName = extractRouteFilename(cleanPath, '/api/media/')
+        const vidstabOk = await checkVidstabSupport()
+        if (!vidstabOk) {
+          sendJson(res, 501, { supported: false, error: 'FFmpeg vidstab filter unavailable' })
+          return
+        }
+        const matPath = safeResolve(ws.exportsDir, `.vstab-src-${crypto.randomBytes(4).toString('hex')}-${safeName}`)
+        const { filePath, temporary } = await storage.materializeObjectToFile(ws, 'media', safeName, matPath, safeResolve)
+        try {
+          if (!fs.existsSync(filePath)) {
+            sendJson(res, 404, { error: 'Media file not found' })
+            return
+          }
+          const motion = await analyzeVideoMotionWithVidstab(ws, safeName, filePath)
+          sendJson(res, 200, { supported: true, motion })
+        } finally {
+          if (temporary) safeUnlink(filePath)
+        }
         return
       }
 

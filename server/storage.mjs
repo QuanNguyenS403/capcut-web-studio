@@ -457,6 +457,28 @@ export function createStorageLayer(options = {}) {
     stream.pipe(res)
   }
 
+  async function materializeObjectToFile(ws, kind, filename, destPath, resolveSafe) {
+    if (s3Client && useS3) {
+      const out = await s3Client.send(
+        new GetObjectCommand({
+          Bucket: s3Bucket,
+          Key: objectKey(ws, kind, filename),
+        })
+      )
+      await new Promise((resolve, reject) => {
+        const wsStream = fs.createWriteStream(destPath)
+        const nodeStream = toNodeReadable(out.Body)
+        nodeStream.on('error', reject)
+        wsStream.on('error', reject)
+        wsStream.on('finish', resolve)
+        nodeStream.pipe(wsStream)
+      })
+      return { filePath: destPath, temporary: true }
+    }
+    const localPath = localObjectPath(ws, kind, filename, resolveSafe)
+    return { filePath: localPath, temporary: false }
+  }
+
   async function deleteObject(ws, kind, filename, resolveSafe) {
     if (s3Client && useS3) {
       await s3Client.send(
@@ -507,6 +529,7 @@ export function createStorageLayer(options = {}) {
     objectKey,
     putObjectFromFile,
     serveObjectWithRange,
+    materializeObjectToFile,
     deleteObject,
     getStatus,
     close,

@@ -700,4 +700,45 @@ describe('CapCut Local Sandbox Server', () => {
     assert.equal(chunkJson.complete, true)
     assert.ok(chunkJson.media.duration >= 7.2 && chunkJson.media.duration <= 7.8, `expected ~7.5s, got ${chunkJson.media.duration}`)
   })
+
+  it('analyzes full-fps per-frame stabilization motion via FFmpeg vidstabdetect cleanly', async () => {
+    const health = await (await fetch(`${baseUrl}/api/health`)).json()
+    if (!health.ffmpegAvailable) return
+
+    const shakyPath = path.join(tmpDir, 'shaky-vidstab.mp4')
+    execFileSync('ffmpeg', [
+      '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=1.0',
+      '-vf', 'scroll=horizontal=0.015:vertical=0.008',
+      '-c:v', 'libx264', '-preset', 'ultrafast', shakyPath,
+    ], { windowsHide: true, stdio: 'ignore' })
+    const shakyBuf = fs.readFileSync(shakyPath)
+
+    const upRes = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST',
+      headers: { 'X-Filename': 'shaky-vidstab.mp4', 'X-Mime-Type': 'video/mp4' },
+      body: shakyBuf,
+    })
+    assert.equal(upRes.status, 200)
+    const { media } = await upRes.json()
+
+    const stabRes = await fetch(`${baseUrl}/api/stabilize/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ src: media.url }),
+    })
+    assert.equal(stabRes.status, 200)
+    const stabJson = await stabRes.json()
+    assert.equal(stabJson.supported, true)
+    assert.equal(stabJson.motion.source, 'ffmpeg-vidstab')
+    assert.ok(stabJson.motion.times.length >= 20, `expected >= 20 full-fps frames, got ${stabJson.motion.times.length}`)
+    assert.ok(stabJson.motion.relX.some((v) => Math.abs(v) > 0.002), 'expected detected horizontal scene motion')
+
+    // Reject path traversal or invalid media path
+    const badRes = await fetch(`${baseUrl}/api/stabilize/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ src: '/etc/passwd' }),
+    })
+    assert.equal(badRes.status, 400)
+  })
 })

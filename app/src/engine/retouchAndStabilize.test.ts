@@ -247,6 +247,20 @@ describe('Video Stabilization Engine & Compositor Isolation', () => {
     renderProjectFrame(mockCtx, proj, 0, cache, null)
     expect(scaleCalls.some(([sx, sy]) => Math.abs(sx - 1.12) < 1e-3 && Math.abs(sy - 1.12) < 1e-3)).toBe(true)
     expect(translateCalls.some(([tx]) => Math.abs(tx - 0.03 * 1920) < 1)).toBe(true)
+
+    // Phase-lock test: if live <video>.currentTime leads/lags timeline clock (e.g. 5.0s vs 4.85s),
+    // compositor MUST evaluate stabilization at video.currentTime so correction matches the displayed frame!
+    translateCalls.length = 0
+    const liveVideo = {
+      readyState: 4,
+      seeking: false,
+      currentTime: 5.0,
+      videoWidth: 1280,
+      videoHeight: 720,
+    } as unknown as HTMLVideoElement
+    cache.videos.set(clip.src!, liveVideo)
+    renderProjectFrame(mockCtx, proj, 4.8, cache, null)
+    expect(translateCalls.some(([tx]) => Math.abs(tx - -0.02 * 1920) < 1)).toBe(true)
     clearStabilizeMemoryCache()
   })
 

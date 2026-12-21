@@ -1205,9 +1205,18 @@ function renderVisualClip(
 
       const stabEnabled = clip.kind === 'video' && Boolean(clip.stabilizeConfig?.enabled || clip.stabilize)
       const stabTraj = stabEnabled ? getCachedStabilizeTrajectory(clip) : null
+      const timelineSrcTime = computeSourceTime(clip, localTime)
+      const videoEl = isLiveVideo ? (el as HTMLVideoElement) : null
+      const sampleSrcTime =
+        videoEl &&
+        !videoEl.seeking &&
+        Number.isFinite(videoEl.currentTime) &&
+        Math.abs(videoEl.currentTime - timelineSrcTime) <= 0.75
+          ? videoEl.currentTime
+          : timelineSrcTime
       const stabXform = stabEnabled
         ? stabTraj
-          ? evaluateStabilizeTrajectoryAt(stabTraj, computeSourceTime(clip, localTime))
+          ? evaluateStabilizeTrajectoryAt(stabTraj, sampleSrcTime)
           : { dx: 0, dy: 0, da: 0, ds: clip.stabilizeConfig?.cropScale || 1 }
         : null
 
