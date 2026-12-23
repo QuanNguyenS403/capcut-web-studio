@@ -301,6 +301,39 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
     }
   })
 
+  it('shows the entire batch immediately in picker order and undoes it as one action', async () => {
+    let nextId = 0
+    URL.createObjectURL = vi.fn(() => `blob:batch-${++nextId}`)
+    vi.stubGlobal('XMLHttpRequest', undefined)
+    vi.stubGlobal('Image', class {
+      naturalWidth = 640
+      naturalHeight = 480
+      onload?: () => void
+      set src(_src: string) { queueMicrotask(() => this.onload?.()) }
+    })
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/media') return Response.json({ media: { url: '/api/media/' + (init?.body as File).name } })
+      return Response.json({ projects: [] })
+    }))
+    try {
+      const { container } = render(<App />)
+      const input = container.querySelector('input[type="file"][accept*="image/*"]')!
+      const files = ['4', '2', '1', '5', '3'].map(id => new File([id], id + '.png', { type: 'image/png' }))
+      fireEvent.change(input, { target: { files } })
+      expect(screen.getAllByText('Đang đọc...')).toHaveLength(5)
+      expect(screen.getAllByTitle(/^\d\.png$/).map(node => node.title)).toEqual(files.map(f => f.name))
+      await waitFor(() => {
+        expect(screen.queryAllByText('Đang đọc...')).toHaveLength(0)
+        expect(screen.queryAllByText(/^Đồng bộ/)).toHaveLength(0)
+      })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Hoàn tác' })) })
+      expect(screen.queryByTitle('4.png')).toBeNull()
+      expect(screen.queryByTitle('3.png')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the photo on the timeline while retrying a failed upload and autosaves the durable URL', async () => {
     const name = 'Bữa sáng ở Huế.png'
     const url = '/api/media/photo.png'

@@ -824,7 +824,7 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                           className="group relative rounded-[8px] border overflow-hidden hover:border-[#00C4CC] transition-colors"
                         >
                           <div className="w-full h-[83px] bg-black/85 flex items-center justify-center overflow-hidden relative">
-                            {asset.thumbnail || asset.kind === 'image' ? (
+                            {asset.status === 'reading' || isError ? null : asset.thumbnail || asset.kind === 'image' ? (
                               <img src={asset.thumbnail || asset.src} alt={asset.name} className="w-full h-full object-cover" />
                             ) : asset.kind === 'video' ? (
                               <video src={asset.src} preload="metadata" className="w-full h-full object-cover" muted />

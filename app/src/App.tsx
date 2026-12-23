@@ -1026,38 +1026,42 @@ export function App() {
   )
 
   const handleImportFiles = async (files: FileList | File[], backgroundClipId?: string) => {
-    const fileList = Array.from(files)
+    const batch: { file: File; asset: MediaAsset }[] = []
+    for (const file of Array.from(files)) {
+      const reason = mediaFileError(file, maxUploadMb)
+      if (reason) {
+        toast.error(`${file.name} · ${reason}`)
+        continue
+      }
+      const asset: MediaAsset = {
+        id: `media-${crypto.randomUUID?.() ?? Date.now() + '-' + Math.random().toString(36).slice(2)}`,
+        name: file.name,
+        kind: resolveMediaKind(file),
+        src: createMediaUrl(file),
+        duration: 0,
+        durationVerified: false,
+        origin: 'uploaded',
+        status: 'reading',
+        uploadStatus: 'uploading',
+        uploadProgress: 0,
+        fileSize: file.size,
+        createdAt: new Date().toISOString(),
+      }
+      batch.push({ file, asset })
+    }
+    if (!batch.length) return
+
+    // Register every file in the originating project before any worker awaits.
+    // The whole selection is one undo step and keeps the picker order.
+    commitProject(prev => {
+      const next = { ...prev, media: [...batch.map(item => item.asset), ...prev.media] }
+      return backgroundClipId ? updateClipInProject(next, backgroundClipId, clip => ({
+        ...clip, changeBg: { ...clip.changeBg!, mode: 'image', imageSrc: batch[0].asset.src },
+      })) : next
+    })
     await Promise.all(
-      fileList.map(file => queueProbe(async () => {
-        const reason = mediaFileError(file, maxUploadMb)
-        if (reason) { toast.error(`${file.name} · ${reason}`); return }
-        if (activeProject.current.id !== project.id) return
-        const tempId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-        const kind = resolveMediaKind(file)
-        const localUrl = createMediaUrl(file)
-
-        // Show asset immediately backed by local ObjectURL while metadata is probed
-        const readingAsset: MediaAsset = {
-          id: tempId,
-          name: file.name,
-          kind,
-          src: localUrl,
-          duration: 0,
-          durationVerified: false,
-          origin: 'uploaded',
-          status: 'reading',
-          uploadStatus: 'uploading',
-          uploadProgress: 0,
-          fileSize: file.size,
-          createdAt: new Date().toISOString(),
-        }
-        commitProject(prev => {
-          const next = { ...prev, media: [readingAsset, ...prev.media] }
-          return backgroundClipId ? updateClipInProject(next, backgroundClipId, clip => ({
-            ...clip, changeBg: { ...clip.changeBg!, mode: 'image', imageSrc: localUrl },
-          })) : next
-        })
-
+      batch.map(({ file, asset: readingAsset }) => queueProbe(async () => {
+        const { id: tempId, src: localUrl, kind } = readingAsset
         try {
           let dur = 5
           let durationVerified = kind === 'image'
@@ -1081,23 +1085,14 @@ export function App() {
           }
 
           const readyAsset: MediaAsset = {
-            id: tempId,
-            name: file.name,
-            kind,
-            src: localUrl,
+            ...readingAsset,
             duration: dur,
             durationVerified,
-            width: dims.width,
-            height: dims.height,
+            ...dims,
             thumbnail: kind === 'image' ? localUrl : undefined,
             hasAudio,
             storedLocally: false,
-            uploadStatus: 'uploading',
-            uploadProgress: 0,
-            fileSize: file.size,
-            origin: 'uploaded',
             status: 'ready',
-            createdAt: readingAsset.createdAt,
           }
 
           updateMedia(prev => updateAsset(prev, tempId, localUrl, readyAsset))

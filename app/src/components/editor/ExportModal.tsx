@@ -3,7 +3,8 @@ import { AlertTriangle, CheckCircle2, Crown, Download, Film, Loader2, RefreshCw,
 import { filenameHeaders } from '../../engine/mediaFiles'
 import { renderTimelineAudioWav } from '../../engine/audioEngine'
 import { computeSourceTime, prewarmVisualProcessors, renderProjectFrame, type MediaElementCache } from '../../engine/compositor'
-import { apiFetch, resolveFastMediaSrc, xhrPostBinary } from '../../engine/db'
+import { prepareExportMedia } from '../../engine/exportMedia'
+import { apiFetch, xhrPostBinary } from '../../engine/db'
 import type { Project, UiPreferences } from '../../types/editor'
 
 interface ExportModalProps {
@@ -191,6 +192,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         return
       }
 
+      setStageLabel(isLegacy ? 'Loading source media...' : 'Đang kiểm tra ảnh và video nguồn...')
+      await prepareExportMedia(exportProj, mediaCache, abortRef.current.signal)
+
       let audioFileHeader = ''
       if (format !== 'gif' && wavBlob && hasAudio) {
         setStageLabel(isLegacy ? 'Uploading audio track...' : 'Đang tải âm thanh lên máy chủ...')
@@ -208,38 +212,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
         }
         if (!audioFileHeader) throw new Error('Không tải được âm thanh lên máy chủ. Hãy kiểm tra kết nối và thử xuất lại.')
-      }
-
-      // Ensure all visual clip elements use cached local blobs when available before capture starts
-      for (const tr of exportProj.tracks) {
-        if (tr.hidden || tr.type === 'audio') continue
-        for (const clip of tr.clips) {
-          if (!clip.src) continue
-          const fastSrc = resolveFastMediaSrc(clip.src)
-          if (clip.kind === 'video' && !mediaCache.videos.has(clip.src)) {
-            const existing = fastSrc !== clip.src ? mediaCache.videos.get(fastSrc) : undefined
-            if (existing) {
-              mediaCache.videos.set(clip.src, existing)
-            } else {
-              const v = document.createElement('video')
-              v.src = fastSrc
-              if (!fastSrc.startsWith('blob:')) v.crossOrigin = 'anonymous'
-              v.preload = 'auto'
-              v.playsInline = true
-              mediaCache.videos.set(clip.src, v)
-            }
-          } else if ((clip.kind === 'image' || clip.kind === 'sticker') && !mediaCache.images.has(clip.src)) {
-            const existing = fastSrc !== clip.src ? mediaCache.images.get(fastSrc) : undefined
-            if (existing) {
-              mediaCache.images.set(clip.src, existing)
-            } else {
-              const img = new Image()
-              if (!fastSrc.startsWith('blob:')) img.crossOrigin = 'anonymous'
-              img.src = fastSrc
-              mediaCache.images.set(clip.src, img)
-            }
-          }
-        }
       }
 
       setStageLabel(isLegacy ? 'Preparing stabilization & retouch...' : 'Đang chuẩn bị chống rung & làm đẹp...')
@@ -387,6 +359,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setExportError(err instanceof Error ? err.message : 'Xuất video thất bại')
       }
     } finally {
+      abortRef.current?.abort()
       if (recorder?.state === 'recording') recorder.stop()
       capture?.getTracks().forEach(track => track.stop())
       setExporting(false)
