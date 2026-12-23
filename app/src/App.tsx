@@ -2478,7 +2478,7 @@ export function App() {
             )
           }
         />
-        <ExportModal open={exportOpen} project={project} uiPrefs={uiPrefs} duration={duration} mediaCache={mediaCacheRef.current} ffmpegAvailable={ffmpegAvailable} onClose={() => setExportOpen(false)} />
+        <ExportModal maxUploadMb={maxUploadMb} open={exportOpen} project={project} uiPrefs={uiPrefs} duration={duration} mediaCache={mediaCacheRef.current} ffmpegAvailable={ffmpegAvailable} onClose={() => setExportOpen(false)} />
         <ProjectsModal open={projectsOpen} projects={projectsList} activeId={project.id} uiPrefs={uiPrefs} onClose={() => setProjectsOpen(false)} onSelectProject={loadProjectIntoEditor} onNewProject={() => handleCreateProject('16:9')} onDeleteProject={handleDeleteProjectById} />
         <ShortcutsModal open={shortcutsOpen} uiPrefs={uiPrefs} onClose={() => setShortcutsOpen(false)} />
       </div>
@@ -2950,6 +2950,7 @@ export function App() {
       </div>
 
       <ExportModal
+        maxUploadMb={maxUploadMb}
         open={exportOpen}
         project={project}
         uiPrefs={uiPrefs}

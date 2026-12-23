@@ -1372,8 +1372,17 @@ export function createCapCutServer(options = {}) {
         }
         const format = String(req.headers['x-export-format'] || 'mp4').toLowerCase()
         const fps = Math.min(60, Math.max(15, parseInt(String(req.headers['x-export-fps'] || '30'), 10) || 30))
-        const width = Math.min(3840, Math.max(320, parseInt(String(req.headers['x-export-width'] || '1920'), 10) || 1920))
-        const height = Math.min(2160, Math.max(240, parseInt(String(req.headers['x-export-height'] || '1080'), 10) || 1080))
+        // A vertical 4K frame has the same pixel budget as a horizontal one.
+        const requestedWidth = Number(req.headers['x-export-width'] || 1920)
+        const requestedHeight = Number(req.headers['x-export-height'] || 1080)
+        if (![requestedWidth, requestedHeight].every(n => Number.isSafeInteger(n) && n > 0)) {
+          sendJson(res, 400, { error: 'Invalid export dimensions' })
+          return
+        }
+        const scale = Math.min(1, 3840 / Math.max(requestedWidth, requestedHeight), 2160 / Math.min(requestedWidth, requestedHeight))
+        const even = (edge) => Math.max(2, 2 * Math.round(edge * scale / 2))
+        const width = even(requestedWidth)
+        const height = even(requestedHeight)
         const quality = String(req.headers['x-export-quality'] || 'high')
         const rawName = readFilename(req, 'capcut-export').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)
         const inputType = String(req.headers['x-input-type'] || 'video/webm').toLowerCase()
@@ -1437,7 +1446,7 @@ export function createCapCutServer(options = {}) {
               }
               args.push(
                 '-threads', String(ffmpegThreads),
-                '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=${fps}`,
+                '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
                 '-c:v', 'libx264',
                 '-preset', ffmpegPreset,
                 '-crf', crf,

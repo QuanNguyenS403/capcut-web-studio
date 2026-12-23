@@ -3,6 +3,14 @@ import type { MediaElementCache } from './compositor'
 import { resolveFastMediaSrc } from './db'
 import { createTaskQueue } from './mediaFiles'
 
+// Scale both axes together. H.264 with yuv420p needs even dimensions.
+export function exportDimensions(width: number, height: number, resolution: '720p' | '1080p' | '2k' | '4k') {
+  const shortEdge = { '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }[resolution]
+  const scale = Math.min(shortEdge / Math.min(width, height), 3840 / Math.max(width, height))
+  const even = (edge: number) => Math.max(2, 2 * Math.round(edge * scale / 2))
+  return { width: even(width), height: even(height) }
+}
+
 function waitForVisual(
   el: HTMLVideoElement | HTMLImageElement,
   name: string,

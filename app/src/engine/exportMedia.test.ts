@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createDefaultClip } from '../types/editor'
 import { createMediaCache } from './compositor'
-import { prepareExportMedia } from './exportMedia'
+import { exportDimensions, prepareExportMedia } from './exportMedia'
 import { createBlankProject } from './projectUtils'
 
 function sample() {
@@ -15,6 +15,14 @@ function sample() {
 }
 
 describe('export preparation', () => {
+  it('preserves portrait, square and ultrawide ratios within the 4K limits', () => {
+    expect(exportDimensions(9, 16, '2k')).toEqual({ width: 1440, height: 2560 })
+    expect(exportDimensions(9, 16, '4k')).toEqual({ width: 2160, height: 3840 })
+    expect(exportDimensions(16, 9, '4k')).toEqual({ width: 3840, height: 2160 })
+    expect(exportDimensions(1, 1, '1080p')).toEqual({ width: 1080, height: 1080 })
+    expect(exportDimensions(21, 9, '4k')).toEqual({ width: 3840, height: 1646 })
+  })
+
   it('waits for the first decoded video frame and the background of a nested clip', async () => {
     const { project, video, cache, controller } = sample()
     video.changeBg = { mode: 'image', imageSrc: 'blob:background', color: '#000', blurAmount: 20 }

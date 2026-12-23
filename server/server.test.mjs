@@ -440,6 +440,29 @@ describe('CapCut Local Sandbox Server', () => {
     }
   })
 
+  it('exports vertical 2K MP4 with the requested 9:16 display ratio', async () => {
+    if (!(await (await fetch(baseUrl + '/api/health')).json()).ffmpegAvailable) return
+    const clip = execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'color=c=green:s=180x320:r=24',
+      '-frames:v', '3', '-c:v', 'libvpx', '-f', 'webm', 'pipe:1',
+    ])
+    const res = await fetch(baseUrl + '/api/export/render', {
+      method: 'POST',
+      headers: { 'X-Export-Width': '1440', 'X-Export-Height': '2560', 'X-Export-Fps': '24', 'X-Export-Format': 'mp4' },
+      body: clip,
+    })
+    assert.equal(res.status, 200)
+    const { export: item } = await res.json()
+    const probe = execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=width,height,display_aspect_ratio', '-of', 'json',
+      path.join(instance.exportsDir, item.filename),
+    ])
+    const [video] = JSON.parse(probe).streams
+    assert.equal(video.width, 1440)
+    assert.equal(video.height, 2560)
+    assert.equal(video.display_aspect_ratio, '9:16')
+  })
+
   it('muxes video + separate WAV audio into MP4 and exports MP3 via FFmpeg', async () => {
     const health = await (await fetch(`${baseUrl}/api/health`)).json()
     if (!health.ffmpegAvailable) return

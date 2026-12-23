@@ -12,6 +12,9 @@ Mã nguồn [QuanNguyenS403/capcut-web-studio](https://github.com/QuanNguyenS403
 | Lưu tự động bỏ sót hoặc ghi đè bản mới | Cập nhật tiến trình tải có thể hủy bộ hẹn giờ. Các yêu cầu ghi có thể hoàn tất sai thứ tự. | Chỉnh sửa trong lúc tải, chuyển dự án và quay lại. Thử lưu cùng phiên bản ở hai tab, kiểm tra cảnh báo xung đột. |
 | Báo sai tình trạng tệp | Yêu cầu HEAD có thể nhận trang HTML thay cho trạng thái của tệp | Kiểm tra HEAD trên tệp có thật và tệp bị thiếu. Mất mạng tạm thời không được báo là mất tệp. |
 | Chống rung không chạy | Hàm chuyển luồng S3 chưa được định nghĩa và một số bản FFmpeg thiếu tùy chọn fileformat | Phân tích video 24 hình/giây sau khi khởi động lại dịch vụ, kiểm tra số mẫu và chuyển động. |
+| Một số tệp chưa xuất hiện khi nhập cả nhóm | Tệp được thêm vào dự án khi đến lượt xử lý | Chọn ít nhất năm tệp, kiểm tra đúng thứ tự và hoàn tác cả nhóm trong một lần. |
+| Thiếu hình khi bắt đầu xuất | Trình ghi khởi động khi nguồn vẫn đang tải | Thử một ảnh nền trong clip ghép và một video. Kiểm tra hủy, báo tên nguồn lỗi và khung hình đầu. |
+| Video dọc 2K hoặc 4K có viền, sai tỉ lệ | Máy chủ giới hạn chiều cao ở 2160 kể cả với khung dọc | Dùng ffprobe kiểm tra 1440 × 2560 và 2160 × 3840 có tỉ lệ hiển thị 9:16. |
 | Xuất video mất tiếng | Nếu gửi WAV hoặc ghép tiếng thất bại, ứng dụng có thể trả bản WebM chỉ có hình | Thử MP4 kèm WAV và xác minh hai luồng bằng ffprobe. Khi WAV bị thiếu phải báo lỗi. |
 
 ## Điều kiện vận hành
