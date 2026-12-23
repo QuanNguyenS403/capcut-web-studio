@@ -1000,6 +1000,8 @@ const KNOWN_PROJECT_KEYS = new Set([
   'brandColors',
   'unknownFields',
   '_workspaceId',
+  '_files',
+  '_pending',
 ])
 
 export function migrateProjectToV2(raw: unknown): {
@@ -1372,6 +1374,7 @@ export function syncMediaAssetMetadata(
   }
 ): Project {
   const targetAsset = project.media.find((m) => m.id === assetId)
+  if (targetAsset && patch.oldSrc && targetAsset.src !== patch.oldSrc) return project
   const verifiedDur =
     typeof patch.duration === 'number' && Number.isFinite(patch.duration) && patch.duration > 0
       ? Number(patch.duration.toFixed(2))
@@ -1383,7 +1386,8 @@ export function syncMediaAssetMetadata(
       const matchSrc =
         c.mediaId === assetId || (Boolean(patch.oldSrc) && c.src === patch.oldSrc)
       const nextChildren = c.compoundChildren ? updateClips(c.compoundChildren) : undefined
-      if (!matchSrc && !nextChildren) return c
+      const matchBg = patch.oldSrc && c.changeBg?.imageSrc === patch.oldSrc
+      if (!matchSrc && !matchBg && !nextChildren) return c
 
       let nextDuration = c.duration
       let nextSourceDuration = c.sourceDuration
@@ -1412,6 +1416,7 @@ export function syncMediaAssetMetadata(
 
       return {
         ...c,
+        ...(matchBg && patch.newSrc ? { changeBg: { ...c.changeBg!, imageSrc: patch.newSrc } } : {}),
         ...(matchSrc && patch.newSrc ? { src: patch.newSrc } : {}),
         ...(matchSrc && nextDuration !== c.duration ? { duration: nextDuration } : {}),
         ...(matchSrc && nextSourceDuration !== c.sourceDuration ? { sourceDuration: nextSourceDuration } : {}),
@@ -1431,7 +1436,8 @@ export function syncMediaAssetMetadata(
           patch.durationVerified === true)
       return {
         ...m,
-        ...(patch.newSrc ? { src: patch.newSrc } : {}),
+        ...(patch.newSrc ? { src: patch.newSrc, errorMessage: undefined } : {}),
+        ...(patch.newSrc && m.kind === 'image' ? { thumbnail: patch.newSrc } : {}),
         ...(shouldUpdateAssetDur ? { duration: verifiedDur, durationVerified: true } : {}),
         ...(patch.durationVerified !== undefined && !shouldUpdateAssetDur
           ? { durationVerified: patch.durationVerified }
@@ -1462,6 +1468,27 @@ export function relinkMediaAsset(
     typeof newDuration === 'number' && Number.isFinite(newDuration) && newDuration > 0
       ? Number(newDuration.toFixed(2))
       : undefined
+  const oldSrc = project.media.find(m => m.id === mediaId)?.src
+  const updateClips = (clips: Clip[]): Clip[] => clips.map((c) => {
+    if (oldSrc && c.changeBg?.imageSrc === oldSrc) c = { ...c, changeBg: { ...c.changeBg, imageSrc: newSrc } }
+    if (c.compoundChildren) c = { ...c, compoundChildren: updateClips(c.compoundChildren) }
+    if (c.mediaId !== mediaId) return c
+    const wasProvisional =
+      cleanDur !== undefined &&
+      (c.durationVerified === false ||
+        (c.sourceDuration === undefined && (c.sourceStart || 0) === 0 && Math.abs(c.duration - 5) < 0.05 && cleanDur > 5.5))
+    return {
+      ...c,
+      src: newSrc,
+      sourceDuration: cleanDur ?? c.sourceDuration,
+      ...(wasProvisional
+        ? {
+            duration: Number((cleanDur! / Math.max(0.1, c.speed?.rate || 1)).toFixed(2)),
+            durationVerified: true,
+          }
+        : {}),
+    }
+  })
   return {
     ...project,
     media: project.media.map((m) =>
@@ -1470,6 +1497,8 @@ export function relinkMediaAsset(
             ...m,
             src: newSrc,
             name: newName || m.name,
+            thumbnail: m.kind === 'image' ? newSrc : undefined,
+            waveform: undefined,
             duration: cleanDur ?? m.duration,
             durationVerified: cleanDur !== undefined ? true : m.durationVerified,
             status: 'ready',
@@ -1479,24 +1508,7 @@ export function relinkMediaAsset(
     ),
     tracks: project.tracks.map((tr) => ({
       ...tr,
-      clips: tr.clips.map((c) => {
-        if (c.mediaId !== mediaId) return c
-        const wasProvisional =
-          cleanDur !== undefined &&
-          (c.durationVerified === false ||
-            (c.sourceDuration === undefined && (c.sourceStart || 0) === 0 && Math.abs(c.duration - 5) < 0.05 && cleanDur > 5.5))
-        return {
-          ...c,
-          src: newSrc,
-          sourceDuration: cleanDur ?? c.sourceDuration,
-          ...(wasProvisional
-            ? {
-                duration: Number((cleanDur! / Math.max(0.1, c.speed?.rate || 1)).toFixed(2)),
-                durationVerified: true,
-              }
-            : {}),
-        }
-      }),
+      clips: updateClips(tr.clips),
     })),
   }
 }

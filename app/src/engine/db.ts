@@ -5,6 +5,7 @@ import {
   type UiPreferences,
 } from '../types/editor'
 import { migrateProjectToV2 } from './projectUtils'
+import { collectPendingFiles, createMediaUrl, filenameHeaders, restoreDraftMedia, type PendingFiles } from './mediaFiles'
 
 const IDB_NAME = 'capcut_local_studio'
 const IDB_VERSION = 2
@@ -129,7 +130,8 @@ export function getWorkspaceId(): string {
   } catch {
     // ignore storage errors in restricted contexts
   }
-  cachedWorkspaceId = 'ws-local-session-01'
+  // Restricted storage still needs an isolated workspace per page session.
+  cachedWorkspaceId = 'ws-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
   return cachedWorkspaceId
 }
 
@@ -160,6 +162,7 @@ function openIdb(): Promise<IDBDatabase> {
     }
     req.onsuccess = () => {
       clearTimeout(timer)
+      req.result.onversionchange = () => req.result.close()
       resolve(req.result)
     }
     req.onerror = () => {
@@ -178,7 +181,7 @@ export async function saveProjectLocally(
   options: { expectedRevision?: number; forceOverwrite?: boolean } = {}
 ): Promise<SaveProjectResult> {
   const knownRev = getKnownTabRevision(project.id)
-  const expected = options.expectedRevision ?? project.revision ?? 0
+  const expected = Math.max(options.expectedRevision ?? 0, project.revision ?? 0)
   if (!options.forceOverwrite && knownRev > 0 && expected > 0 && knownRev > expected) {
     return {
       ok: false,
@@ -200,41 +203,67 @@ export async function saveProjectLocally(
   let savedServer = false
   let lastError: string | undefined
 
-  // Save safe local recovery snapshot first
-  saveRecoverySnapshot(stamped)
+  const files = collectPendingFiles(stamped)
+  const temporary = stamped.media.filter(m => m.src?.startsWith('blob:'))
+  const needsFiles = temporary.length > 0
+  if (!needsFiles) saveRecoverySnapshot(stamped)
 
   // 1. Browser-local IndexedDB (capcut_local_studio)
   try {
+    if (temporary.some(m => !files[m.src])) throw new Error('Cần liên kết lại tệp gốc trước khi lưu.')
     const db = await openIdb()
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readwrite')
-      tx.objectStore(IDB_STORE).put({ ...stamped, _workspaceId: getWorkspaceId() })
+      tx.objectStore(IDB_STORE).put({ ...stamped, _workspaceId: getWorkspaceId(), _files: files, _pending: true })
       tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
       tx.onerror = () => reject(tx.error)
+      db.close()
     })
     savedIdb = true
   } catch (err) {
     lastError = err instanceof Error ? err.message : 'Lỗi ghi IndexedDB'
   }
 
-  // 2. Sync to isolated server workspace
-  try {
-    const res = await apiFetch(`${API_BASE}/projects`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(stamped),
-    })
-    if (res.ok) {
-      savedServer = true
-    } else {
-      lastError = `Lỗi máy chủ (${res.status})`
+  // A blob URL cannot be opened from another tab or after a reload.
+  if (!needsFiles) {
+    try {
+      const res = await apiFetch(`${API_BASE}/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(stamped),
+        signal: AbortSignal.timeout(30_000),
+      })
+      if (res.ok) {
+        savedServer = true
+        if (savedIdb) {
+          const db = await openIdb()
+          const tx = db.transaction(IDB_STORE, 'readwrite')
+          const store = tx.objectStore(IDB_STORE)
+          const read = store.get(stamped.id)
+          db.close()
+          read.onsuccess = () => {
+            if (read.result?.revision === nextRevision && read.result.updatedAt === stamped.updatedAt) {
+              store.put({ ...read.result, _pending: false })
+            }
+          }
+        }
+      } else if (res.status === 409) {
+        const conflict = await res.json()
+        const revision = Number(conflict.revision) || nextRevision
+        markTabRevision(project.id, Math.max(revision, getKnownTabRevision(project.id)))
+        return { ok: false, conflict: true, revision, storage: savedIdb ? 'local' : 'none',
+          error: 'Máy chủ đã có bản lưu mới hơn. Kiểm tra trước khi ghi đè.' }
+      } else {
+        lastError = `Lỗi máy chủ (${res.status})`
+      }
+    } catch {
+      // Offline or server unavailable
     }
-  } catch {
-    // Offline or server unavailable
   }
 
   if (savedIdb || savedServer) {
-    markTabRevision(project.id, nextRevision)
+    markTabRevision(project.id, Math.max(nextRevision, getKnownTabRevision(project.id)))
   }
 
   const storage: SaveProjectResult['storage'] =
@@ -248,68 +277,68 @@ export async function saveProjectLocally(
   }
 }
 
+type LocalDraft = Project & { _workspaceId?: string; _files?: PendingFiles; _pending?: boolean }
+
+async function readLocalDrafts(): Promise<LocalDraft[]> {
+  const db = await openIdb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readonly')
+    const req = tx.objectStore(IDB_STORE).getAll()
+    db.close()
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+}
+
 export async function loadProjectsLocally(): Promise<Project[]> {
-  let serverProjects: Project[] = []
+  const local = readLocalDrafts().catch(() => [])
+  const projects = new Map<string, Project>()
+  let online = false
   try {
-    const res = await apiFetch(`${API_BASE}/projects`)
+    const res = await apiFetch(`${API_BASE}/projects`, { signal: AbortSignal.timeout(15_000) })
     if (res.ok) {
       const data = await res.json()
       if (Array.isArray(data.projects)) {
+        online = true
         for (const raw of data.projects) {
           try {
-            serverProjects.push(migrateProjectToV2(raw).project)
-          } catch {
-            // Skip corrupt record safely
-          }
+            const p = restoreDraftMedia(migrateProjectToV2(raw).project)
+            projects.set(p.id, p)
+          } catch { /* isolate corrupt records */ }
         }
       }
     }
-  } catch {
-    // ignore if server offline
+  } catch { /* offline */ }
+  for (const raw of await local) {
+    if (raw._workspaceId && raw._workspaceId !== getWorkspaceId()) continue
+    const remote = projects.get(raw.id)
+    if (remote && (remote.revision ?? 0) >= (raw.revision ?? 0)) continue
+    if (online && !remote && raw._pending === false) continue
+    try {
+      const draft = restoreDraftMedia(migrateProjectToV2(raw).project, raw._files)
+      projects.set(draft.id, draft)
+    } catch { /* isolate corrupt records */ }
   }
-  if (serverProjects.length > 0) {
-    for (const p of serverProjects) {
-      if (p.revision) markTabRevision(p.id, p.revision)
-    }
-    return serverProjects
+  for (const p of projects.values()) {
+    if (p.revision && p.revision > getKnownTabRevision(p.id)) markTabRevision(p.id, p.revision)
   }
-
-  try {
-    const wsId = getWorkspaceId()
-    const db = await openIdb()
-    return await new Promise<Project[]>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, 'readonly')
-      const req = tx.objectStore(IDB_STORE).getAll()
-      req.onsuccess = () => {
-        const all = (req.result || []) as Array<Project & { _workspaceId?: string }>
-        const filtered = all.filter((p) => !p._workspaceId || p._workspaceId === wsId)
-        const migrated: Project[] = []
-        for (const raw of filtered) {
-          try {
-            const m = migrateProjectToV2(raw).project
-            if (m.revision) markTabRevision(m.id, m.revision)
-            migrated.push(m)
-          } catch {
-            // Skip corrupt record safely
-          }
-        }
-        resolve(migrated.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))))
-      }
-      req.onerror = () => reject(req.error)
-    })
-  } catch {
-    return []
-  }
+  return [...projects.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
 export async function deleteProjectLocally(id: string): Promise<void> {
+  try {
+    window.localStorage.removeItem(RECOVERY_PREFIX + id)
+    window.localStorage.removeItem(TAB_REV_PREFIX + id)
+  } catch { /* storage restricted */ }
   try {
     const db = await openIdb()
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readwrite')
       tx.objectStore(IDB_STORE).delete(id)
       tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
       tx.onerror = () => reject(tx.error)
+      db.close()
     })
   } catch {
     // ignore
@@ -356,7 +385,9 @@ export async function saveIdbCacheEntry<T extends { key: string }>(entry: T): Pr
       const tx = db.transaction(IDB_STABILIZE_STORE, 'readwrite')
       tx.objectStore(IDB_STABILIZE_STORE).put(entry)
       tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
       tx.onerror = () => reject(tx.error)
+      db.close()
     })
   } catch {
     // ignore in headless / restricted environments
@@ -369,6 +400,7 @@ export async function loadIdbCacheEntry<T>(key: string): Promise<T | null> {
     return await new Promise<T | null>((resolve, reject) => {
       const tx = db.transaction(IDB_STABILIZE_STORE, 'readonly')
       const req = tx.objectStore(IDB_STABILIZE_STORE).get(key)
+      db.close()
       req.onsuccess = () => resolve((req.result as T) || null)
       req.onerror = () => reject(req.error)
     })
@@ -450,11 +482,11 @@ export async function xhrPostBinary(
     }
     xhr.onerror = () => {
       cleanup()
-      reject(new Error('Network error during upload'))
+      reject(new Error('Mất kết nối khi tải tệp'))
     }
     xhr.ontimeout = () => {
       cleanup()
-      reject(new Error(`Upload timed out after ${timeoutMs}ms`))
+      reject(new Error(`Tải tệp quá hạn sau ${timeoutMs / 1000} giây`))
     }
     xhr.onabort = () => {
       cleanup()
@@ -500,6 +532,12 @@ async function postChunkWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error('Upload failed')
 }
 
+function uploadError(status: number) {
+  if (status === 413) return 'Tệp vượt giới hạn dung lượng máy chủ.'
+  if (status === 429) return 'Quá nhiều lượt tải. Vui lòng thử lại sau.'
+  return `Không thể đồng bộ tệp (HTTP ${status}).`
+}
+
 export interface UploadedMediaMeta {
   duration?: number
   width?: number
@@ -519,8 +557,8 @@ export async function uploadMediaWithProgress(
     signal?: AbortSignal
   } = {}
 ): Promise<{ url: string; storedLocally: boolean; mediaMeta?: UploadedMediaMeta; error?: string }> {
-  const chunkSize = options.chunkSizeBytes ?? MEDIA_UPLOAD_CHUNK_BYTES
-  const timeoutMs = options.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS
+  const chunkSize = Math.max(1, options.chunkSizeBytes ?? MEDIA_UPLOAD_CHUNK_BYTES)
+  const timeoutMs = options.timeoutMs ?? 120_000
   const mimeType = file.type || 'application/octet-stream'
 
   const verifiedHeaders: Record<string, string> = {}
@@ -555,6 +593,7 @@ export async function uploadMediaWithProgress(
     // Use parallel chunked upload for large files
     if (file.size > chunkSize && typeof XMLHttpRequest !== 'undefined') {
       const totalChunks = Math.ceil(file.size / chunkSize)
+      if (totalChunks > 1024) throw new Error('Tệp có quá nhiều phần để đồng bộ.')
       const concurrency = Math.max(1, Math.min(options.concurrency ?? MEDIA_UPLOAD_CONCURRENCY, totalChunks))
       const uploadId = `up-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       const chunkLoaded = new Float64Array(totalChunks)
@@ -592,7 +631,7 @@ export async function uploadMediaWithProgress(
               'X-Upload-Id': uploadId,
               'X-Chunk-Index': String(idx),
               'X-Total-Chunks': String(totalChunks),
-              'X-Filename': file.name,
+              ...filenameHeaders(file.name),
               'X-Mime-Type': mimeType,
               ...verifiedHeaders,
             },
@@ -605,7 +644,7 @@ export async function uploadMediaWithProgress(
             poolController.signal
           )
           if (!resp.ok) {
-            failedError = await resp.text().catch(() => `HTTP ${resp.status}`)
+            failedError = uploadError(resp.status)
             poolController.abort()
             return
           }
@@ -624,12 +663,15 @@ export async function uploadMediaWithProgress(
 
       try {
         await Promise.all(Array.from({ length: concurrency }, () => runWorker()))
+      } catch (err) {
+        poolController.abort()
+        if (!failedError) throw err
       } finally {
         if (options.signal) options.signal.removeEventListener('abort', externalAbort)
       }
 
       if (failedError) {
-        return { url: options.localUrl || URL.createObjectURL(file), storedLocally: false, error: failedError }
+        return { url: options.localUrl || createMediaUrl(file), storedLocally: false, error: failedError }
       }
 
       if (finalUrl) {
@@ -637,11 +679,12 @@ export async function uploadMediaWithProgress(
         options.onProgress?.(100)
         return { url: finalUrl, storedLocally: true, mediaMeta: finalMeta }
       }
+      throw new Error('Máy chủ chưa xác nhận đủ các phần của tệp. Hãy thử lại.')
     }
 
     // Single-request upload (small files or fetch-only test environment)
     const headers: Record<string, string> = {
-      'X-Filename': file.name,
+      ...filenameHeaders(file.name),
       'X-Mime-Type': mimeType,
       ...verifiedHeaders,
     }
@@ -677,15 +720,16 @@ export async function uploadMediaWithProgress(
         return { url, storedLocally: true, mediaMeta: extractMeta(data.media) }
       }
     }
+    if (!resp.ok) throw new Error(uploadError(resp.status))
+    throw new Error('Máy chủ chưa trả về liên kết tệp.')
   } catch (err) {
     // Fallback to browser ObjectURL
     return {
-      url: options.localUrl || URL.createObjectURL(file),
+      url: options.localUrl || createMediaUrl(file),
       storedLocally: false,
       error: err instanceof Error ? err.message : 'Upload failed',
     }
   }
-  return { url: options.localUrl || URL.createObjectURL(file), storedLocally: false }
 }
 
 export async function uploadMediaLocally(file: File): Promise<{ url: string; storedLocally: boolean }> {
@@ -729,6 +773,7 @@ export async function requestServerTts(
 export async function checkServerHealth(): Promise<{
   online: boolean
   ffmpegAvailable: boolean
+  maxUploadMb?: number
   dataDir?: string
   storage?: { metadata: string; objects: string; persistent: boolean }
 }> {
@@ -740,6 +785,7 @@ export async function checkServerHealth(): Promise<{
         online: true,
         ffmpegAvailable: !!data.ffmpegAvailable,
         dataDir: data.dataDir,
+        maxUploadMb: Number(data.maxUploadMb) || undefined,
         storage: data.storage,
       }
     }

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { createStorageLayer } from './storage.mjs'
 import { createCapCutServer, safeResolve, convertCapCutDraftToProject, validateWorkspaceId, sanitizeTtsText } from './server.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -104,6 +105,20 @@ describe('CapCut Local Sandbox Server', () => {
     assert.equal(afterList.projects.length, 0)
   })
 
+  it('rejects stale or duplicate revisions even if requests arrive out of order', async () => {
+    const headers = { 'Content-Type': 'application/json', 'X-Workspace-Id': 'revision-test' }
+    const save = (revision, name) => fetch(baseUrl + '/api/projects', {
+      method: 'POST', headers, body: JSON.stringify({ id: 'p', revision, name }),
+    })
+    assert.equal((await save(4, 'Newest')).status, 200)
+    assert.equal((await save(2, 'Late')).status, 409)
+    const conflict = await save(4, 'Other tab')
+    assert.equal(conflict.status, 409)
+    assert.equal((await conflict.json()).revision, 4)
+    assert.equal((await (await fetch(baseUrl + '/api/projects/p', { headers })).json()).project.name, 'Newest')
+    assert.equal((await save(5, 'Next')).status, 200)
+  })
+
   it('isolates projects, media, and exports across concurrent X-Workspace-Id sessions', async () => {
     const wsA = 'workspace-alpha-001'
     const wsB = 'workspace-beta-002'
@@ -200,6 +215,95 @@ describe('CapCut Local Sandbox Server', () => {
     assert.equal(rangeRes.status, 206)
     const slice = await rangeRes.text()
     assert.equal(slice, '456789')
+  })
+
+  it('keeps Unicode upload names and handles HEAD and suffix seeks without returning the SPA', async () => {
+    const originalName = 'Ảnh hè 100% 📸.png'
+    const headers = {
+      'X-Filename': encodeURIComponent(originalName),
+      'X-Filename-Encoding': 'uri',
+      'X-Mime-Type': 'image/png',
+    }
+    const uploaded = await fetch(`${baseUrl}/api/media`, { method: 'POST', headers, body: 'image-bytes' })
+    const { media } = await uploaded.json()
+    assert.equal(media.originalName, originalName)
+    const head = await fetch(baseUrl + media.url, { method: 'HEAD' })
+    assert.equal(head.headers.get('content-type'), 'image/png')
+    assert.equal(head.headers.get('content-length'), '11')
+    assert.equal(await head.text(), '')
+    const suffix = await fetch(baseUrl + media.url, { headers: { Range: 'bytes=-5' } })
+    assert.equal(suffix.status, 206)
+    assert.equal(await suffix.text(), 'bytes')
+    const missing = await fetch(baseUrl + '/api/media/absent.png', { method: 'HEAD' })
+    assert.equal(missing.status, 404)
+    const legacy = await fetch(`${baseUrl}/api/media`, {
+      method: 'POST', headers: { 'X-Filename': 'literal%20name.png' }, body: 'x',
+    })
+    assert.equal((await legacy.json()).media.originalName, 'literal%20name.png')
+  })
+
+  it('replays completion without duplicating a chunked upload or leaving staging files', async () => {
+    const name = 'Đà Lạt 🎬.webm'
+    const send = (i, count = 2) => fetch(baseUrl + '/api/media/chunk', {
+      method: 'POST',
+      headers: {
+        'X-Upload-Id': 'retry-chunk-test', 'X-Chunk-Index': String(i), 'X-Total-Chunks': String(count),
+        'X-Filename': encodeURIComponent(name), 'X-Filename-Encoding': 'uri',
+      },
+      body: i ? 'def' : 'abc',
+    })
+    assert.equal((await (await send(1)).json()).complete, false)
+    assert.equal((await send(0, 3)).status, 409)
+    const [first, duplicate] = await Promise.all([send(0), send(0)])
+    const finished = await first.json()
+    assert.equal(finished.media.originalName, name)
+    assert.deepEqual(await duplicate.json(), finished)
+    assert.deepEqual(await (await send(0)).json(), finished)
+    assert.equal(await (await fetch(baseUrl + finished.media.url)).text(), 'abcdef')
+    assert.equal(fs.readdirSync(instance.mediaDir).some(f => f.includes('retry-chunk-test')), false)
+  })
+
+  it('sends 413 on individual and aggregate overflow and drops partial files immediately', async () => {
+    const dir = path.join(tmpDir, 'limits')
+    const small = createCapCutServer({ dataDir: dir, maxUploadMb: 6 / 1024 / 1024 })
+    await new Promise(r => small.server.listen(0, '127.0.0.1', r))
+    const url = `http://127.0.0.1:${small.server.address().port}/api/media`
+    try {
+      assert.equal((await fetch(url, { method: 'POST', body: '1234567' })).status, 413)
+      for (const index of [0, 1]) {
+        const res = await fetch(url + '/chunk', {
+          method: 'POST', body: '1234',
+          headers: { 'X-Upload-Id': 'oversized', 'X-Chunk-Index': String(index), 'X-Total-Chunks': '3' },
+        })
+        assert.equal(res.status, index ? 413 : 200)
+      }
+      assert.deepEqual(fs.readdirSync(small.mediaDir), [])
+    } finally {
+      await new Promise(r => small.server.close(r))
+    }
+  })
+
+  it('streams object storage into a stabilization file and removes partial writes on stream failure', async () => {
+    const file = path.join(tmpDir, 'analysis.tmp')
+    let fail = false
+    async function* body() {
+      yield Buffer.from('video')
+      if (fail) throw new Error('interrupted')
+    }
+    const storage = createStorageLayer({ s3Bucket: 'test', s3Client: { send: async () => ({ Body: body() }) } })
+    const download = () => storage.materializeObjectToFile({}, 'media', 'video.mp4', file, safeResolve)
+    assert.equal((await download()).temporary, true)
+    assert.equal(fs.readFileSync(file, 'utf8'), 'video')
+    fail = true
+    await assert.rejects(download, /interrupted/)
+    assert.equal(fs.existsSync(file), false)
+  })
+
+  it('rejects a missing separate soundtrack instead of exporting silent video', async () => {
+    const result = await fetch(baseUrl + '/api/export/render', {
+      method: 'POST', headers: { 'X-Audio-File': 'tmp-audio-123456789abc.wav' }, body: 'video',
+    })
+    assert.equal(result.status, 409)
   })
 
   it('assembles concurrent out-of-order chunks safely and accepts X-Media-Verified metadata', async () => {
@@ -334,6 +438,29 @@ describe('CapCut Local Sandbox Server', () => {
         fs.rmSync(satDir, { recursive: true, force: true })
       }
     }
+  })
+
+  it('exports vertical 2K MP4 with the requested 9:16 display ratio', async () => {
+    if (!(await (await fetch(baseUrl + '/api/health')).json()).ffmpegAvailable) return
+    const clip = execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'color=c=green:s=180x320:r=24',
+      '-frames:v', '3', '-c:v', 'libvpx', '-f', 'webm', 'pipe:1',
+    ])
+    const res = await fetch(baseUrl + '/api/export/render', {
+      method: 'POST',
+      headers: { 'X-Export-Width': '1440', 'X-Export-Height': '2560', 'X-Export-Fps': '24', 'X-Export-Format': 'mp4' },
+      body: clip,
+    })
+    assert.equal(res.status, 200)
+    const { export: item } = await res.json()
+    const probe = execFileSync('ffprobe', [
+      '-v', 'error', '-show_entries', 'stream=width,height,display_aspect_ratio', '-of', 'json',
+      path.join(instance.exportsDir, item.filename),
+    ])
+    const [video] = JSON.parse(probe).streams
+    assert.equal(video.width, 1440)
+    assert.equal(video.height, 2560)
+    assert.equal(video.display_aspect_ratio, '9:16')
   })
 
   it('muxes video + separate WAV audio into MP4 and exports MP3 via FFmpeg', async () => {
@@ -524,12 +651,13 @@ describe('CapCut Local Sandbox Server', () => {
         const name = cmd.constructor?.name
         const { Bucket, Key, Body, ContentType, Range } = cmd.input || {}
         if (name === 'PutObjectCommand') {
+          assert.match(cmd.input.ChecksumCRC32, /^[A-Za-z0-9+/]{6}==$/)
           const chunks = []
           for await (const chunk of Body) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
           s3Objects.set(`${Bucket}/${Key}`, { buf: Buffer.concat(chunks), contentType: ContentType })
           return {}
         }
-        if (name === 'GetObjectCommand') {
+        if (name === 'GetObjectCommand' || name === 'HeadObjectCommand') {
           const obj = s3Objects.get(`${Bucket}/${Key}`)
           if (!obj) {
             const err = new Error('NoSuchKey')
@@ -537,6 +665,7 @@ describe('CapCut Local Sandbox Server', () => {
             err.$metadata = { httpStatusCode: 404 }
             throw err
           }
+          if (name === 'HeadObjectCommand') return { ContentLength: obj.buf.length, ContentType: obj.contentType }
           if (Range) {
             const m = /bytes=(\d+)-(\d*)/.exec(Range)
             const start = Number(m[1])
@@ -568,6 +697,7 @@ describe('CapCut Local Sandbox Server', () => {
       dataDir: cloudDir,
       pgPool: fakePgPool,
       s3Client: fakeS3Client,
+      s3Endpoint: 'https://storage.test.invalid',
       s3Bucket: 'capcut-r2-test',
     })
     await new Promise((r) => cloudSrv.server.listen(0, '127.0.0.1', r))
@@ -625,6 +755,10 @@ describe('CapCut Local Sandbox Server', () => {
       // Staging dir inside local disk must be empty after S3 upload
       const wsMediaDir = path.join(cloudDir, 'workspaces', wsA, 'media')
       assert.equal(fs.readdirSync(wsMediaDir).length, 0)
+
+      const head = await fetch(cloudUrl + finalJson.media.url, { method: 'HEAD' })
+      assert.equal(Number(head.headers.get('content-length')), c0.length + c1.length)
+      assert.equal(await head.text(), '')
 
       // Stream partial byte range directly from S3/R2
       const rangeRes = await fetch(`${cloudUrl}${finalJson.media.url}`, {

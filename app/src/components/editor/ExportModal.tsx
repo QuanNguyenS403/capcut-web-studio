@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Crown, Download, Film, Loader2, RefreshCw, X } from 'lucide-react'
+import { filenameHeaders } from '../../engine/mediaFiles'
 import { renderTimelineAudioWav } from '../../engine/audioEngine'
 import { computeSourceTime, prewarmVisualProcessors, renderProjectFrame, type MediaElementCache } from '../../engine/compositor'
-import { apiFetch, resolveFastMediaSrc, xhrPostBinary } from '../../engine/db'
+import { exportDimensions, prepareExportMedia } from '../../engine/exportMedia'
+import { apiFetch, xhrPostBinary } from '../../engine/db'
 import type { Project, UiPreferences } from '../../types/editor'
 
 interface ExportModalProps {
@@ -11,6 +13,7 @@ interface ExportModalProps {
   uiPrefs?: UiPreferences
   duration: number
   mediaCache: MediaElementCache
+  maxUploadMb?: number
   ffmpegAvailable: boolean
   onClose: () => void
 }
@@ -44,6 +47,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   duration,
   mediaCache,
   ffmpegAvailable,
+  maxUploadMb,
   onClose,
 }) => {
   const isLegacy = uiPrefs?.uiMode === 'legacy'
@@ -82,30 +86,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   }, [open, project.id, project.name, ffmpegAvailable])
 
+  useEffect(() => () => {
+    if (downloadUrl?.startsWith('blob:')) URL.revokeObjectURL(downloadUrl)
+  }, [downloadUrl])
+
   if (!open) return null
 
-  const getTargetDimensions = () => {
-    const shortEdge = resolution === '720p' ? 720 : resolution === '1080p' ? 1080 : resolution === '2k' ? 1440 : 2160
-    const ratio = project.width / Math.max(1, project.height)
-    let w: number
-    let h: number
-    if (project.width >= project.height) {
-      h = shortEdge
-      w = Math.round(h * ratio)
-    } else {
-      w = shortEdge
-      h = Math.round(w / ratio)
-    }
-    return {
-      width: w % 2 === 0 ? w : w + 1,
-      height: h % 2 === 0 ? h : h + 1,
-    }
-  }
-
-  const targetDims = getTargetDimensions()
+  const targetDims = exportDimensions(project.width, project.height, resolution)
   const bps =
     quality === 'lossless' ? 18_000_000 : quality === 'high' ? 10_000_000 : quality === 'recommended' ? 6_500_000 : 3_500_000
-  const estMb = Math.max(0.2, ((Math.max(1, duration) * bps) / 8 / (1024 * 1024))).toFixed(1)
+  const audioOnly = format === 'mp3' || format === 'wav'
+  const estMb = (audioOnly ? 44 + Math.ceil(duration * 44100) * 4 : duration * bps / 8) / (1024 * 1024)
+  const limitBytes = maxUploadMb ? maxUploadMb * 1024 * 1024 : Infinity
 
   const handleCancelExport = () => {
     cancelRef.current = true
@@ -127,30 +119,41 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setExportNote(null)
     setExportError(null)
 
+    let capture: MediaStream | undefined
+    let recorder: MediaRecorder | undefined
     try {
       const { width, height } = targetDims
       // Lock project snapshot at start (Section 4.6)
       const snapshot = structuredClone(project)
       const exportProj: Project = { ...snapshot, width, height, fps }
 
-      const { wavBlob, hasAudio } = await renderTimelineAudioWav(exportProj, duration)
+      const { wavBlob, hasAudio } = format === 'gif'
+        ? { wavBlob: null, hasAudio: false }
+        : await renderTimelineAudioWav(exportProj, duration)
       if (cancelRef.current) throw new Error('CANCELLED')
       setProgress(12)
 
-      if (format === 'mp3' || format === 'wav') {
+      if (audioOnly) {
         if (!wavBlob || !hasAudio) {
           setExportError(isLegacy ? 'No unmuted audio clips found.' : 'Không có đoạn âm thanh nào đang bật tiếng trên timeline.')
           setExporting(false)
           return
         }
         setProgress(60)
+        if (wavBlob.size > limitBytes) {
+          setDownloadUrl(URL.createObjectURL(wavBlob))
+          setDownloadName(`${filename}.wav`)
+          setExportNote(`Âm thanh vượt giới hạn ${maxUploadMb} MB của máy chủ. Bạn có thể tải bản WAV từ thiết bị.`)
+          setProgress(100)
+          return
+        }
         let serverReason = ''
         try {
           const res = await apiFetch('/api/export/render', {
             method: 'POST',
             signal: abortRef.current.signal,
             headers: {
-              'X-Filename': filename,
+              ...filenameHeaders(filename),
               'X-Export-Format': format,
               'X-Input-Type': 'audio/wav',
               'X-Export-Quality': quality,
@@ -160,11 +163,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           if (res.ok) {
             const data = await res.json()
             setDownloadUrl(data.export.url)
-            setDownloadName(data.export.filename || `${filename}.${format}`)
+            setDownloadName(`${filename}.${format}`)
             setExportNote(
               isLegacy
-                ? `Audio mixed & saved inside D:\\Capcut\\data\\exports\\${data.export.filename}`
-                : `Đã lưu tại máy chủ cục bộ: ${data.export.filename}`
+                ? `Audio saved on server · ${data.export.filename}`
+                : `Đã lưu tại máy chủ · ${data.export.filename}`
             )
             setProgress(100)
             setExporting(false)
@@ -184,55 +187,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         return
       }
 
-      let audioFileHeader = ''
-      if (wavBlob && hasAudio) {
-        setStageLabel(isLegacy ? 'Uploading audio track...' : 'Đang tải âm thanh lên máy chủ...')
-        try {
-          const audioRes = await apiFetch('/api/export/upload-audio', {
-            method: 'POST',
-            signal: abortRef.current.signal,
-            body: wavBlob,
-          })
-          if (audioRes.ok) {
-            const audioJson = await audioRes.json()
-            audioFileHeader = audioJson.audioFile || ''
-          }
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
-        }
+      if (wavBlob && wavBlob.size > limitBytes) {
+        throw new Error(`Âm thanh WAV vượt giới hạn ${maxUploadMb} MB. Hãy chia dự án thành các đoạn ngắn hơn.`)
       }
-
-      // Ensure all visual clip elements use cached local blobs when available before capture starts
-      for (const tr of exportProj.tracks) {
-        if (tr.hidden || tr.type === 'audio') continue
-        for (const clip of tr.clips) {
-          if (!clip.src) continue
-          const fastSrc = resolveFastMediaSrc(clip.src)
-          if (clip.kind === 'video' && !mediaCache.videos.has(clip.src)) {
-            const existing = fastSrc !== clip.src ? mediaCache.videos.get(fastSrc) : undefined
-            if (existing) {
-              mediaCache.videos.set(clip.src, existing)
-            } else {
-              const v = document.createElement('video')
-              v.src = fastSrc
-              if (!fastSrc.startsWith('blob:')) v.crossOrigin = 'anonymous'
-              v.preload = 'auto'
-              v.playsInline = true
-              mediaCache.videos.set(clip.src, v)
-            }
-          } else if ((clip.kind === 'image' || clip.kind === 'sticker') && !mediaCache.images.has(clip.src)) {
-            const existing = fastSrc !== clip.src ? mediaCache.images.get(fastSrc) : undefined
-            if (existing) {
-              mediaCache.images.set(clip.src, existing)
-            } else {
-              const img = new Image()
-              if (!fastSrc.startsWith('blob:')) img.crossOrigin = 'anonymous'
-              img.src = fastSrc
-              mediaCache.images.set(clip.src, img)
-            }
-          }
-        }
-      }
+      setStageLabel(isLegacy ? 'Loading source media...' : 'Đang kiểm tra ảnh và video nguồn...')
+      await prepareExportMedia(exportProj, mediaCache, abortRef.current.signal)
 
       setStageLabel(isLegacy ? 'Preparing stabilization & retouch...' : 'Đang chuẩn bị chống rung & làm đẹp...')
       await prewarmVisualProcessors(exportProj, mediaCache)
@@ -245,6 +204,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const ctx = off.getContext('2d')
       if (!ctx) throw new Error('Không thể khởi tạo bộ vẽ xuất video')
       const stream = off.captureStream(fps)
+      capture = stream
 
       const preferVp8 = format !== 'webm' && MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
       const mime = preferVp8
@@ -252,7 +212,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         : MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
           ? 'video/webm;codecs=vp9'
           : 'video/webm'
-      const recorder = new MediaRecorder(stream, {
+      recorder = new MediaRecorder(stream, {
         mimeType: mime,
         videoBitsPerSecond: bps,
       })
@@ -262,7 +222,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (ev.data.size > 0) chunks.push(ev.data)
       }
       const doneBlobPromise = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }))
+        recorder!.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }))
       })
 
       mediaCache.videos.forEach((v) => {
@@ -274,7 +234,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const stepMs = 1000 / fps
       const startWall = performance.now()
 
-      for (let f = 0; f <= totalFrames; f++) {
+      for (let f = 0; f < totalFrames; f++) {
         if (cancelRef.current) {
           try { recorder.stop() } catch {}
           await doneBlobPromise
@@ -297,7 +257,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setProgress(Math.min(85, 12 + Math.round((f / totalFrames) * 73)))
 
         const targetWall = startWall + (f + 1) * stepMs
-        const waitMs = Math.max(4, Math.min(35, targetWall - performance.now()))
+        const waitMs = Math.max(4, Math.min(stepMs, targetWall - performance.now()))
         await new Promise((r) => setTimeout(r, waitMs))
       }
 
@@ -307,12 +267,41 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (!rawBlob || rawBlob.size === 0) {
         throw new Error('Tệp video xuất ra không có dữ liệu (0 byte)')
       }
+      if (rawBlob.size > limitBytes) {
+        if (hasAudio) throw new Error(`Video vượt giới hạn ${maxUploadMb} MB. Hãy giảm chất lượng hoặc chia nhỏ dự án để giữ cả âm thanh.`)
+        setDownloadUrl(URL.createObjectURL(rawBlob))
+        setDownloadName(`${filename}.webm`)
+        setExportNote(`Video vượt giới hạn ${maxUploadMb} MB của máy chủ. Bạn có thể tải bản WebM từ thiết bị.`)
+        setProgress(100)
+        return
+      }
+      // Upload the temporary soundtrack only after successful capture, so a
+      // cancelled recording never leaves WAV data waiting on the server.
+      let audioFileHeader = ''
+      if (wavBlob && hasAudio) {
+        setStageLabel(isLegacy ? 'Uploading audio track...' : 'Đang tải âm thanh lên máy chủ...')
+        try {
+          const audioRes = await apiFetch('/api/export/upload-audio', {
+            method: 'POST',
+            signal: abortRef.current.signal,
+            body: wavBlob,
+          })
+          if (audioRes.ok) {
+            const audioJson = await audioRes.json()
+            audioFileHeader = audioJson.audioFile || ''
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
+        }
+        if (!audioFileHeader) throw new Error('Không tải được âm thanh lên máy chủ. Hãy kiểm tra kết nối và thử xuất lại.')
+      }
+
       setProgress(86)
 
       let serverReason = ''
       try {
         const headers: Record<string, string> = {
-          'X-Filename': filename,
+          ...filenameHeaders(filename),
           'X-Export-Format': format,
           'X-Export-Fps': String(fps),
           'X-Export-Width': String(width),
@@ -336,17 +325,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               setStageLabel(isLegacy ? `Uploading (${pct}%)...` : `Đang tải video lên máy chủ (${pct}%)...`)
             }
           },
-          120_000,
+          240_000,
           abortRef.current.signal
         )
         if (res.ok) {
           const data = (await res.json()) as { export: { url: string; filename?: string; size: number } }
           setDownloadUrl(data.export.url)
-          setDownloadName(data.export.filename || `${filename}.${format}`)
+          setDownloadName(`${filename}.${format}`)
           setExportNote(
             isLegacy
-              ? `Saved locally inside D:\\Capcut\\data\\exports\\${data.export.filename}`
-              : `Đã xuất và lưu tại máy chủ cục bộ: ${data.export.filename} (${(data.export.size / (1024 * 1024)).toFixed(2)} MB)`
+              ? `Saved on server · ${data.export.filename}`
+              : `Đã xuất và lưu tại máy chủ · ${data.export.filename} (${(data.export.size / (1024 * 1024)).toFixed(2)} MB)`
           )
           setProgress(100)
           setExporting(false)
@@ -358,6 +347,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (err?.name === 'AbortError' || cancelRef.current) throw new Error('CANCELLED')
       }
 
+      if (audioFileHeader) {
+        throw new Error(`Không thể ghép âm thanh với video${serverReason}. Hãy thử xuất lại để giữ âm thanh.`)
+      }
       const url = URL.createObjectURL(rawBlob)
       setDownloadUrl(url)
       setDownloadName(`${filename}.webm`)
@@ -375,6 +367,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         setExportError(err instanceof Error ? err.message : 'Xuất video thất bại')
       }
     } finally {
+      abortRef.current?.abort()
+      if (recorder?.state === 'recording') recorder.stop()
+      capture?.getTracks().forEach(track => track.stop())
       setExporting(false)
       abortRef.current = null
     }
@@ -512,8 +507,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
           {!isLegacy && (
             <div className="p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]" style={{ backgroundColor: 'var(--cc-surface-muted)', borderColor: 'var(--cc-border)' }}>
-              <span>Nơi lưu: {ffmpegAvailable ? 'Máy chủ cục bộ & Thiết bị' : 'Thiết bị (Trình duyệt)'}</span>
-              <span className="font-mono">Ước tính ~{estMb} MB · {duration.toFixed(1)}s</span>
+              <span>{ffmpegAvailable ? 'Máy chủ và thiết bị' : 'Thiết bị (trình duyệt)'}</span>
+              <span className="font-mono">Dữ liệu gửi dự kiến ~{estMb.toFixed(1)} MB · {duration.toFixed(1)}s</span>
+              {maxUploadMb && estMb > maxUploadMb && (
+                <p role="status" className="w-full text-amber-600 dark:text-amber-400">
+                  Có thể vượt giới hạn {maxUploadMb} MB mỗi tệp. {audioOnly ? 'Hãy chia nhỏ dự án.' : 'Hãy giảm chất lượng hoặc chia nhỏ dự án.'}
+                </p>
+              )}
             </div>
           )}
 

@@ -1,3 +1,4 @@
+import { createUploadSessions } from './uploads.mjs'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -19,6 +20,13 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.m4v': 'video/mp4',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.opus': 'audio/ogg',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -316,9 +324,9 @@ export function createCapCutServer(options = {}) {
   const storage = createStorageLayer(options)
 
   const allowedOrigin = options.allowedOrigin ?? process.env.ALLOWED_ORIGIN ?? '*'
-  const assemblingUploads = new Set()
   const maxUploadMb = Number(options.maxUploadMb ?? process.env.MAX_UPLOAD_MB ?? 2048) || 2048
   const maxUploadBytes = maxUploadMb * 1024 * 1024
+  const uploads = createUploadSessions(maxUploadBytes, maxUploadMb)
   const maxConcurrentExports = Math.max(1, Number(options.maxConcurrentExports ?? process.env.MAX_CONCURRENT_EXPORTS ?? 2) || 2)
   const rawMaxQueued = options.maxQueuedExports ?? process.env.MAX_QUEUED_EXPORTS
   const maxQueuedExports = rawMaxQueued === undefined || rawMaxQueued === '' ? 4 : Math.max(0, Number.isFinite(Number(rawMaxQueued)) ? Number(rawMaxQueued) : 4)
@@ -633,7 +641,7 @@ export function createCapCutServer(options = {}) {
         [
           '-y',
           '-i', videoPath,
-          '-vf', `showinfo,scale=${analysisW}:${analysisH},vidstabdetect=shakiness=8:accuracy=15:mincontrast=0.12:fileformat=ascii:result=trf.trf`,
+          '-vf', `showinfo,scale=${analysisW}:${analysisH},vidstabdetect=shakiness=8:accuracy=15:mincontrast=0.12:result=trf.trf`,
           '-an',
           '-f', 'null',
           '-',
@@ -833,8 +841,8 @@ export function createCapCutServer(options = {}) {
         if (size > maxBytes) {
           const err = new Error(`File too large (max ${maxUploadMb}MB)`)
           err.statusCode = 413
-          req.destroy()
           fail(err)
+          req.resume()
           return
         }
         if (!ws.write(chunk)) {
@@ -857,42 +865,16 @@ export function createCapCutServer(options = {}) {
     })
   }
 
-  async function streamConcatFiles(partPaths, destPath, maxBytes = maxUploadBytes) {
-    let totalSize = 0
-    for (const p of partPaths) {
-      totalSize += fs.statSync(p).size
-      if (totalSize > maxBytes) {
-        const err = new Error(`File too large (max ${maxUploadMb}MB)`)
-        err.statusCode = 413
-        throw err
-      }
-    }
-    const out = fs.createWriteStream(destPath)
-    try {
-      for (const partPath of partPaths) {
-        await new Promise((resolve, reject) => {
-          const inp = fs.createReadStream(partPath)
-          inp.on('error', reject)
-          out.on('error', reject)
-          inp.on('end', resolve)
-          inp.pipe(out, { end: false })
-        })
-      }
-      await new Promise((resolve, reject) => {
-        out.on('error', reject)
-        out.end(resolve)
-      })
-      return { size: totalSize }
-    } catch (err) {
-      try { out.destroy() } catch {}
-      safeUnlink(destPath)
-      throw err
-    }
+  function readFilename(req, fallback) {
+    const raw = String(req.headers['x-filename'] || fallback)
+    const name = req.headers['x-filename-encoding'] === 'uri' ? safeDecodeComponent(raw) : raw
+    return name.replace(/[\x00-\x1f\x7f]/g, '_').slice(0, 512)
   }
 
   function makeStoredMediaTarget(ws, rawName) {
     const id = crypto.randomBytes(6).toString('hex')
-    const ext = path.extname(rawName) || '.bin'
+    const suffix = path.extname(rawName)
+    const ext = /^\.[a-zA-Z0-9]{1,12}$/.test(suffix) ? suffix : '.bin'
     const base = path.basename(rawName, ext).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 40)
     const storedName = `${id}-${base}${ext}`
     const dest = safeResolve(ws.mediaDir, storedName)
@@ -919,6 +901,21 @@ export function createCapCutServer(options = {}) {
     return entry
   }
 
+  async function publishMedia(req, ws, { id, rawName, storedName, stagePath, mimeType, size }) {
+    try {
+      const probe = resolveClientProvidedProbe(req, mimeType) || (await probeMediaWithFfprobe(stagePath, mimeType))
+      await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
+      try {
+        return await persistMediaEntry(ws, { id, rawName, storedName, mimeType, size, ...probe })
+      } catch (err) {
+        await storage.deleteObject(ws, 'media', storedName, safeResolve).catch(() => {})
+        throw err
+      }
+    } finally {
+      if (storage.useS3) safeUnlink(stagePath)
+    }
+  }
+
   function securityHeaders(extra = {}) {
     return {
       'X-Content-Type-Options': 'nosniff',
@@ -934,8 +931,8 @@ export function createCapCutServer(options = {}) {
     res.writeHead(status, securityHeaders({
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Media-Verified,X-Media-Duration,X-Media-Width,X-Media-Height,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
+      'Access-Control-Allow-Methods': 'GET,HEAD,POST,PUT,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Filename-Encoding,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Media-Verified,X-Media-Duration,X-Media-Width,X-Media-Height,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
     }))
     res.end(body)
   }
@@ -1056,7 +1053,7 @@ export function createCapCutServer(options = {}) {
       duration: Number(dur.toFixed(2)),
       width: Number.isFinite(width) && width > 0 ? width : undefined,
       height: Number.isFinite(height) && height > 0 ? height : undefined,
-      hasAudio: true,
+      hasAudio: isAudio ? true : undefined,
       hasVideo: !isAudio && Number.isFinite(width) && width > 0 ? true : undefined,
     }
   }
@@ -1064,8 +1061,8 @@ export function createCapCutServer(options = {}) {
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, securityHeaders({
-        'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Media-Verified,X-Media-Duration,X-Media-Width,X-Media-Height,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
+        'Access-Control-Allow-Methods': 'GET,HEAD,POST,PUT,DELETE,OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type,X-Workspace-Id,X-Filename,X-Filename-Encoding,X-Mime-Type,X-Upload-Id,X-Chunk-Index,X-Total-Chunks,X-Media-Verified,X-Media-Duration,X-Media-Width,X-Media-Height,X-Export-Format,X-Export-Fps,X-Export-Width,X-Export-Height,X-Export-Quality,X-Audio-File,X-Input-Type',
       }))
       res.end()
       return
@@ -1117,7 +1114,15 @@ export function createCapCutServer(options = {}) {
         }
         const id = rawId ? rawId.trim() : crypto.randomUUID()
         const project = { ...body, id, updatedAt: new Date().toISOString() }
-        await storage.upsertProject(ws, project)
+        if (project.revision != null && (!Number.isSafeInteger(project.revision) || project.revision < 1)) {
+          sendJson(res, 400, { error: 'Invalid project revision' })
+          return
+        }
+        if (!(await storage.upsertProject(ws, project))) {
+          const current = await storage.getProject(ws, id)
+          sendJson(res, 409, { error: 'Stale project revision', revision: current?.revision })
+          return
+        }
         sendJson(res, 200, { project })
         return
       }
@@ -1203,7 +1208,7 @@ export function createCapCutServer(options = {}) {
 
       if (pathname === '/api/media' && req.method === 'POST') {
         const ws = resolveRequestWorkspace(req, url)
-        const rawName = String(req.headers['x-filename'] || `media-${Date.now()}.bin`)
+        const rawName = readFilename(req, 'media.bin')
         const mimeType = String(req.headers['x-mime-type'] || 'application/octet-stream')
         const { id, storedName, stagePath } = makeStoredMediaTarget(ws, rawName)
         const { size } = await streamBodyToFile(req, stagePath)
@@ -1212,20 +1217,7 @@ export function createCapCutServer(options = {}) {
           sendJson(res, 400, { error: 'Uploaded media file is empty' })
           return
         }
-        const probe = resolveClientProvidedProbe(req, mimeType) || (await probeMediaWithFfprobe(stagePath, mimeType))
-        try {
-          await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
-        } finally {
-          if (storage.useS3) safeUnlink(stagePath)
-        }
-        const entry = await persistMediaEntry(ws, {
-          id,
-          rawName,
-          storedName,
-          mimeType,
-          size,
-          ...(probe || {}),
-        })
+        const entry = await publishMedia(req, ws, { id, rawName, storedName, stagePath, mimeType, size })
         sendJson(res, 200, { media: entry })
         return
       }
@@ -1243,66 +1235,37 @@ export function createCapCutServer(options = {}) {
           sendJson(res, 400, { error: 'Invalid chunk index or total chunks' })
           return
         }
-        const rawName = String(req.headers['x-filename'] || `media-${Date.now()}.bin`)
+        const rawName = readFilename(req, 'media.bin')
         const mimeType = String(req.headers['x-mime-type'] || 'application/octet-stream')
-        const partPath = safeResolve(ws.mediaDir, `.tmp-${uploadId}-c${chunkIndex}`)
-        const tempWritingPath = safeResolve(
-          ws.mediaDir,
-          `.tmp-${uploadId}-c${chunkIndex}.writing-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
-        )
-        let size = 0
+        const temp = safeResolve(ws.mediaDir, `.tmp-${uploadId}-${crypto.randomUUID()}.writing`)
         try {
-          const written = await streamBodyToFile(req, tempWritingPath)
-          size = written.size
-          if (size === 0) {
-            safeUnlink(tempWritingPath)
+          const { size } = await streamBodyToFile(req, temp)
+          if (!size) {
             sendJson(res, 400, { error: 'Uploaded chunk is empty' })
             return
           }
-          fs.renameSync(tempWritingPath, partPath)
-        } catch (err) {
-          safeUnlink(tempWritingPath)
-          throw err
-        }
-
-        const expectedParts = Array.from({ length: totalChunks }, (_, idx) =>
-          safeResolve(ws.mediaDir, `.tmp-${uploadId}-c${idx}`)
-        )
-        const lockKey = `${ws.id}:${uploadId}`
-        const allPresent = !assemblingUploads.has(lockKey) && expectedParts.every((p) => fs.existsSync(p))
-        if (!allPresent) {
-          sendJson(res, 200, { complete: false, receivedChunk: chunkIndex, totalChunks })
-          return
-        }
-
-        assemblingUploads.add(lockKey)
-        const { id, storedName, stagePath } = makeStoredMediaTarget(ws, rawName)
-        try {
-          const { size: totalSize } = await streamConcatFiles(expectedParts, stagePath)
-          for (const p of expectedParts) safeUnlink(p)
-          const probe = resolveClientProvidedProbe(req, mimeType) || (await probeMediaWithFfprobe(stagePath, mimeType))
-          await storage.putObjectFromFile(ws, 'media', storedName, stagePath, mimeType, safeResolve)
-          if (storage.useS3) safeUnlink(stagePath)
-          const entry = await persistMediaEntry(ws, {
-            id,
-            rawName,
-            storedName,
-            mimeType,
-            size: totalSize,
-            ...(probe || {}),
-          })
-          sendJson(res, 200, { complete: true, media: entry })
-        } catch (err) {
-          for (const p of expectedParts) safeUnlink(p)
-          safeUnlink(stagePath)
-          throw err
+          const result = await uploads.accept(
+            { ws, uploadId, index: chunkIndex, count: totalChunks, rawName, mimeType, temp, size },
+            async (assemble, totalSize) => {
+              const { id, storedName, stagePath } = makeStoredMediaTarget(ws, rawName)
+              try {
+                await assemble(stagePath)
+                const media = await publishMedia(req, ws, { id, rawName, storedName, stagePath, mimeType, size: totalSize })
+                return { complete: true, media }
+              } catch (err) {
+                safeUnlink(stagePath)
+                throw err
+              }
+            }
+          )
+          sendJson(res, 200, result)
         } finally {
-          assemblingUploads.delete(lockKey)
+          safeUnlink(temp)
         }
         return
       }
 
-      if (pathname.startsWith('/api/media/') && req.method === 'GET') {
+      if (pathname.startsWith('/api/media/') && (req.method === 'GET' || req.method === 'HEAD')) {
         const ws = resolveRequestWorkspace(req, url, true)
         const safeName = extractRouteFilename(pathname, '/api/media/')
         const ext = path.extname(safeName).toLowerCase()
@@ -1367,7 +1330,7 @@ export function createCapCutServer(options = {}) {
         return
       }
 
-      if (pathname.startsWith('/api/exports/') && req.method === 'GET') {
+      if (pathname.startsWith('/api/exports/') && (req.method === 'GET' || req.method === 'HEAD')) {
         const ws = resolveRequestWorkspace(req, url, true)
         const safeName = extractRouteFilename(pathname, '/api/exports/')
         const ext = path.extname(safeName).toLowerCase()
@@ -1409,12 +1372,25 @@ export function createCapCutServer(options = {}) {
         }
         const format = String(req.headers['x-export-format'] || 'mp4').toLowerCase()
         const fps = Math.min(60, Math.max(15, parseInt(String(req.headers['x-export-fps'] || '30'), 10) || 30))
-        const width = Math.min(3840, Math.max(320, parseInt(String(req.headers['x-export-width'] || '1920'), 10) || 1920))
-        const height = Math.min(2160, Math.max(240, parseInt(String(req.headers['x-export-height'] || '1080'), 10) || 1080))
+        // A vertical 4K frame has the same pixel budget as a horizontal one.
+        const requestedWidth = Number(req.headers['x-export-width'] || 1920)
+        const requestedHeight = Number(req.headers['x-export-height'] || 1080)
+        if (![requestedWidth, requestedHeight].every(n => Number.isSafeInteger(n) && n > 0)) {
+          sendJson(res, 400, { error: 'Invalid export dimensions' })
+          return
+        }
+        const scale = Math.min(1, 3840 / Math.max(requestedWidth, requestedHeight), 2160 / Math.min(requestedWidth, requestedHeight))
+        const even = (edge) => Math.max(2, 2 * Math.round(edge * scale / 2))
+        const width = even(requestedWidth)
+        const height = even(requestedHeight)
         const quality = String(req.headers['x-export-quality'] || 'high')
-        const rawName = String(req.headers['x-filename'] || 'capcut-export').replace(/[^a-zA-Z0-9._-]/g, '_')
+        const rawName = readFilename(req, 'capcut-export').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100)
         const inputType = String(req.headers['x-input-type'] || 'video/webm').toLowerCase()
         const audioHeader = req.headers['x-audio-file'] ? String(req.headers['x-audio-file']) : ''
+        if (audioHeader && (!/^tmp-audio-[a-f0-9]{12}\.wav$/.test(audioHeader) || !fs.existsSync(safeResolve(ws.exportsDir, audioHeader)))) {
+          sendJson(res, 409, { error: 'Missing audio track. Please upload the audio again.' })
+          return
+        }
         const audioFile = audioHeader ? safeResolve(ws.exportsDir, audioHeader) : null
 
         const id = crypto.randomBytes(5).toString('hex')
@@ -1432,10 +1408,13 @@ export function createCapCutServer(options = {}) {
         const outputFile = safeResolve(ws.exportsDir, outName)
 
         const ffmpegInfo = await checkFfmpeg()
-        const hasSeparateAudio = Boolean(audioFile && fs.existsSync(audioFile))
+        const hasSeparateAudio = Boolean(audioFile)
 
-        await acquireExportSlot()
+        let acquired = false
         try {
+          await acquireExportSlot()
+          acquired = true
+          if (hasSeparateAudio && !ffmpegInfo.available) throw new Error('FFmpeg is required to mux audio')
           if (!ffmpegInfo.available && (outExt === 'webm' || outExt === 'wav')) {
             fs.renameSync(inputFile, outputFile)
           } else if (inputExt === 'wav' && outExt === 'wav') {
@@ -1467,7 +1446,7 @@ export function createCapCutServer(options = {}) {
               }
               args.push(
                 '-threads', String(ffmpegThreads),
-                '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=${fps}`,
+                '-vf', `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
                 '-c:v', 'libx264',
                 '-preset', ffmpegPreset,
                 '-crf', crf,
@@ -1499,10 +1478,13 @@ export function createCapCutServer(options = {}) {
               })
             })
           }
+        } catch (err) {
+          safeUnlink(outputFile)
+          throw err
         } finally {
-          releaseExportSlot()
-          if (fs.existsSync(inputFile) && inputFile !== outputFile) fs.unlinkSync(inputFile)
-          if (audioFile && fs.existsSync(audioFile)) fs.unlinkSync(audioFile)
+          if (acquired) releaseExportSlot()
+          safeUnlink(inputFile)
+          safeUnlink(audioFile)
         }
 
         const stat = fs.statSync(outputFile)
@@ -1558,6 +1540,7 @@ export function createCapCutServer(options = {}) {
 
   server.on('close', () => {
     if (ttlTimer) clearInterval(ttlTimer)
+    uploads.close()
     void storage.close()
   })
 

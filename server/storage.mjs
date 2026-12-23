@@ -2,10 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { crc32 } from 'node:zlib'
 import { Pool } from 'pg'
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3'
@@ -177,20 +180,26 @@ export function createStorageLayer(options = {}) {
   async function upsertProject(ws, project) {
     if (pool) {
       await ensureInitialized()
-      await pool.query(
+      const result = await pool.query(
         `INSERT INTO capcut_projects (workspace_id, id, data, updated_at)
          VALUES ($1, $2, $3::jsonb, NOW())
          ON CONFLICT (workspace_id, id)
-         DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
-        [wsKey(ws), project.id, JSON.stringify(project)]
+         DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+         WHERE $4::numeric IS NULL
+            OR jsonb_typeof(capcut_projects.data->'revision') IS DISTINCT FROM 'number'
+            OR (capcut_projects.data->>'revision')::numeric < $4::numeric`,
+        [wsKey(ws), project.id, JSON.stringify(project), project.revision ?? null]
       )
-      return
+      return result.rowCount !== 0
     }
     const db = readJsonDb(ws.dbFile)
     const idx = db.projects.findIndex((p) => p.id === project.id)
+    if (idx >= 0 && project.revision != null && typeof db.projects[idx].revision === 'number'
+      && db.projects[idx].revision >= project.revision) return false
     if (idx >= 0) db.projects[idx] = project
     else db.projects.unshift(project)
     writeJsonDb(db, ws.dbFile)
+    return true
   }
 
   async function deleteProject(ws, id) {
@@ -309,6 +318,16 @@ export function createStorageLayer(options = {}) {
   async function putObjectFromFile(ws, kind, filename, localPath, contentType, resolveSafe) {
     if (s3Client && useS3) {
       const stat = fs.statSync(localPath)
+      // Some S3-compatible endpoints persist the SDK's aws-chunked framing
+      // as media bytes. A checksum header avoids trailers and keeps verification.
+      let checksum
+      if (s3Endpoint) {
+        let value = 0
+        for await (const part of fs.createReadStream(localPath)) value = crc32(part, value)
+        const bytes = Buffer.alloc(4)
+        bytes.writeUInt32BE(value)
+        checksum = bytes.toString('base64')
+      }
       const stream = fs.createReadStream(localPath)
       await s3Client.send(
         new PutObjectCommand({
@@ -316,6 +335,7 @@ export function createStorageLayer(options = {}) {
           Key: objectKey(ws, kind, filename),
           Body: stream,
           ContentLength: stat.size,
+          ChecksumCRC32: checksum,
           ContentType: contentType || 'application/octet-stream',
         })
       )
@@ -342,10 +362,12 @@ export function createStorageLayer(options = {}) {
   }) {
     if (s3Client && useS3) {
       const key = objectKey(ws, kind, filename)
-      const rangeHeader = req.headers.range ? String(req.headers.range) : undefined
+      const head = req.method === 'HEAD'
+      const ReadCommand = head ? HeadObjectCommand : GetObjectCommand
+      const rangeHeader = !head && req.headers.range ? String(req.headers.range) : undefined
       try {
         const resp = await s3Client.send(
-          new GetObjectCommand({
+          new ReadCommand({
             Bucket: s3Bucket,
             Key: key,
             ...(rangeHeader ? { Range: rangeHeader } : {}),
@@ -362,7 +384,7 @@ export function createStorageLayer(options = {}) {
         res.writeHead(isPartial ? 206 : 200, headers)
 
         const body = resp.Body
-        if (!body) {
+        if (head || !body) {
           res.end()
           return
         }
@@ -404,16 +426,16 @@ export function createStorageLayer(options = {}) {
     }
     const stat = fs.statSync(filePath)
     const total = stat.size
-    const range = req.headers.range
+    const range = req.method === 'HEAD' ? undefined : req.headers.range
     if (range) {
-      const match = /bytes=(\d+)-(\d*)/.exec(range)
-      if (!match) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range)
+      if (!match || (!match[1] && !match[2])) {
         res.writeHead(416, securityHeaders({ 'Content-Range': `bytes */${total}` }))
         res.end()
         return
       }
-      const start = Number(match[1])
-      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1
+      const start = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2]))
+      const end = match[1] && match[2] ? Math.min(total - 1, Number(match[2])) : total - 1
       if (start >= total || start > end) {
         res.writeHead(416, securityHeaders({ 'Content-Range': `bytes */${total}` }))
         res.end()
@@ -448,6 +470,7 @@ export function createStorageLayer(options = {}) {
         'Cache-Control': cacheControl,
       })
     )
+    if (req.method === 'HEAD') return res.end()
     const stream = fs.createReadStream(filePath)
     res.on('close', () => stream.destroy())
     stream.on('error', () => {
@@ -465,14 +488,12 @@ export function createStorageLayer(options = {}) {
           Key: objectKey(ws, kind, filename),
         })
       )
-      await new Promise((resolve, reject) => {
-        const wsStream = fs.createWriteStream(destPath)
-        const nodeStream = toNodeReadable(out.Body)
-        nodeStream.on('error', reject)
-        wsStream.on('error', reject)
-        wsStream.on('finish', resolve)
-        nodeStream.pipe(wsStream)
-      })
+      try {
+        await pipeline(out.Body, fs.createWriteStream(destPath))
+      } catch (err) {
+        await fs.promises.unlink(destPath).catch(() => {})
+        throw err
+      }
       return { filePath: destPath, temporary: true }
     }
     const localPath = localObjectPath(ws, kind, filename, resolveSafe)
