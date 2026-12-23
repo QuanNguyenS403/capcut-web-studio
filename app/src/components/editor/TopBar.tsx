@@ -308,9 +308,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const storageText =
     saveStorage === 'both'
-      ? 'Lưu tại thiết bị & máy chủ cục bộ'
+      ? 'Lưu trên thiết bị và máy chủ'
       : saveStorage === 'server'
-        ? 'Lưu tại máy chủ cục bộ'
+        ? 'Lưu trên máy chủ'
         : 'Lưu tại thiết bị (IndexedDB)'
 
   return (
@@ -548,7 +548,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {saveStatus === 'saved' && (
             <>
               <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-              <span>Đã lưu</span>
+              <span>{saveStorage === 'local' ? 'Đã lưu trên thiết bị' : 'Đã lưu'}</span>
             </>
           )}
           {saveStatus === 'unsaved' && (
@@ -570,7 +570,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   title={saveError || 'Thử lưu lại'}
                   className="cursor-pointer ml-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300 font-semibold hover:bg-rose-500/25 flex items-center gap-0.5"
                 >
-                  <RefreshCw className="w-2.5 h-2.5" /> Thử lại
+                  <RefreshCw className="w-2.5 h-2.5" /> {saveStatus === 'conflict' ? 'Ghi đè' : 'Thử lại'}
                 </button>
               )}
             </>

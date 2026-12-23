@@ -82,6 +82,7 @@ interface InspectorPanelProps {
   onToggleCompareRetouch?: (val: boolean) => void
   onToggleStabilize?: (clip: Clip, enabled: boolean, level?: StabilizeLevel) => void
   onApplyBeautyToAllClips?: (sourceClip: Clip) => void
+  onBackgroundFile?: (clipId: string, file: File) => void
   onReplaceClipFile?: (clipId: string, file: File) => void
   onToggleClipOverlay?: (clipId: string) => void
   onExtendClip?: (clipId: string, extraSeconds: number) => void
@@ -233,6 +234,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onToggleCompareRetouch,
   onToggleStabilize,
   onApplyBeautyToAllClips,
+  onBackgroundFile,
   onReplaceClipFile,
   onToggleClipOverlay,
   onExtendClip,
@@ -1128,10 +1130,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0]
-                      if (f) {
-                        const url = URL.createObjectURL(f)
-                        onUpdateClip(clip.id, { changeBg: { ...clip.changeBg!, mode: 'image', imageSrc: url } })
-                      }
+                      if (f) onBackgroundFile?.(clip.id, f)
                       e.target.value = ''
                     }}
                   />

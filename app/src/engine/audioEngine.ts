@@ -472,7 +472,8 @@ export async function renderTimelineAudioWav(
     let decoded = decodedCache.get(clip.src)
     if (decoded === undefined) {
       try {
-        const resp = await fetch(clip.src)
+        const resp = await fetch(resolveFastMediaSrc(clip.src))
+        if (!resp.ok) throw new Error('Media unavailable')
         const arr = await resp.arrayBuffer()
         decoded = await offline.decodeAudioData(arr)
       } catch {
@@ -480,7 +481,10 @@ export async function renderTimelineAudioWav(
       }
       decodedCache.set(clip.src, decoded)
     }
-    if (!decoded) continue
+    if (!decoded) {
+      if (clip.kind === 'audio') throw new Error(`Không đọc được âm thanh của “${clip.name}”. Hãy kiểm tra tệp gốc.`)
+      continue
+    }
 
     const buf = clip.speed.reverse ? reverseAudioBuffer(offline, decoded) : decoded
     const srcNode = offline.createBufferSource()

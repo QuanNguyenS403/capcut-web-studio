@@ -22,6 +22,9 @@ import {
 } from './engine/audioEngine'
 import type { CatalogEffect, CatalogTextPreset } from './engine/catalog'
 import { createMediaCache, renderProjectFrame } from './engine/compositor'
+import {
+  createMediaUrl, createTaskQueue, forgetPendingFile, mediaFileError, pendingFile, restoreDraftMedia, updateAsset,
+} from './engine/mediaFiles'
 import { probeMediaMetadata } from './engine/mediaProbe'
 import {
   apiFetch,
@@ -30,12 +33,11 @@ import {
   loadProjectsLocally,
   loadRecoverySnapshot,
   loadUiPreferences,
-  registerLocalMediaBlobUrl,
+  resolveFastMediaSrc,
   requestServerTts,
   saveProjectLocally,
   saveUiPreferences,
   uploadMediaWithProgress,
-  type UploadedMediaMeta,
 } from './engine/db'
 import {
   addAdjustmentLayerClip,
@@ -97,6 +99,9 @@ import {
   type TranscriptWord,
   type UiPreferences,
 } from './types/editor'
+
+const queueUpload = createTaskQueue(2)
+const queueProbe = createTaskQueue(3)
 
 function resolveMediaKind(file: File): MediaAsset['kind'] {
   if (file.type.startsWith('audio/')) return 'audio'
@@ -165,7 +170,7 @@ async function sampleVideoThumbnail(src: string, _dur?: number): Promise<{ thumb
 
 async function probeImageSize(src: string): Promise<{ width?: number; height?: number }> {
   if (typeof Image === 'undefined') return {}
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const img = new Image()
     const timer = setTimeout(() => resolve({}), 1000)
     img.onload = () => {
@@ -174,7 +179,7 @@ async function probeImageSize(src: string): Promise<{ width?: number; height?: n
     }
     img.onerror = () => {
       clearTimeout(timer)
-      resolve({})
+      reject(new Error('Không đọc được ảnh'))
     }
     img.src = src
   })
@@ -243,8 +248,17 @@ export function App() {
   const mediaCacheRef = useRef(createMediaCache())
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const editorContainerRef = useRef<HTMLDivElement | null>(null)
-  const lastSavedRevisionRef = useRef<number>(project.revision || 1)
-  const skipNextAutoSaveRef = useRef<boolean>(true)
+  const activeProject = useRef(project)
+  activeProject.current = project
+  const lastProject = useRef(project)
+  const revisions = useRef(new Map<string, number>())
+  const writes = useRef(new Map<string, Promise<void>>())
+  const [maxUploadMb, setMaxUploadMb] = useState<number>()
+  const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({})
+  const sidebarMedia = useMemo(() => project.media.map(m =>
+    m.uploadStatus === 'uploading' && uploadProgress[m.id] !== undefined
+      ? { ...m, uploadProgress: uploadProgress[m.id] } : m
+  ), [project.media, uploadProgress])
   const stabilizeReqRef = useRef<Record<string, number>>({})
   const stabilizeAbortRef = useRef<Record<string, AbortController>>({})
 
@@ -263,18 +277,24 @@ export function App() {
   // Boot: check isolated workspace server & load saved projects
   useEffect(() => {
     let mounted = true
+    const initial = activeProject.current
     checkServerHealth().then((h) => {
       if (!mounted) return
+      setMaxUploadMb(h.maxUploadMb)
       setServerOnline(h.online)
       setFfmpegAvailable(h.ffmpegAvailable)
       setStorageInfo(h.storage)
     })
     loadProjectsLocally().then((saved) => {
       if (!mounted || saved.length === 0) return
-      skipNextAutoSaveRef.current = true
+      // A cold server can reply after the user has already started editing.
+      if (activeProject.current !== initial) {
+        setProjectsList(prev => [...prev, ...saved.filter(p => !prev.some(current => current.id === p.id))])
+        return
+      }
+      lastProject.current = saved[0]
       setProjectsList(saved)
       setProject(saved[0])
-      lastSavedRevisionRef.current = saved[0].revision || 1
       const firstId = saved[0].tracks.flatMap((t) => t.clips)[0]?.id ?? null
       setSelectedClipId(firstId)
       setSelectedClipIds(firstId ? [firstId] : [])
@@ -302,95 +322,98 @@ export function App() {
     }
   }, [project.id])
 
-  // Probe media availability to detect broken/missing links (T22)
+  // Only probe workspace media, and only when source links change.
+  const mediaLinks = useMemo(() => JSON.stringify(project.media.map(m =>
+    [m.id, m.src?.startsWith('/api/media/') ? m.src : '', m.status === 'error']
+  )), [project.media])
   useEffect(() => {
-    let cancelled = false
-    const broken: string[] = []
-    const checks = project.media
-      .filter((m) => m.src && !m.src.startsWith('data:') && !m.src.startsWith('blob:'))
-      .map(async (m) => {
-        try {
-          const res = await apiFetch(m.src, { method: 'HEAD' })
-          if (!res.ok) broken.push(m.id)
-        } catch {
-          broken.push(m.id)
-        }
-      })
-    Promise.all(checks).then(() => {
-      if (!cancelled) {
-        setBrokenMediaIds((prev) =>
-          prev.length === broken.length && prev.every((v, i) => v === broken[i]) ? prev : broken
-        )
-      }
+    const controller = new AbortController()
+    const links: [string, string, boolean][] = JSON.parse(mediaLinks)
+    const check = createTaskQueue(4)
+    void Promise.all(links.map(([id, src, error]) => check(async () => {
+      if (error) return id
+      if (!src?.startsWith('/api/media/') || controller.signal.aborted) return null
+      try {
+        const res = await apiFetch(src, { method: 'HEAD', signal: controller.signal })
+        return res.status === 404 || res.status === 410 ? id : null
+      } catch { return null }
+    }))).then(ids => {
+      if (!controller.signal.aborted) setBrokenMediaIds(ids.filter((id): id is string => !!id))
     })
-    return () => {
-      cancelled = true
-    }
-  }, [project.media])
+    return () => controller.abort()
+  }, [mediaLinks])
 
-  const executeSave = useCallback(
-    async (target: Project, forceOverwrite = false) => {
+  // Serialize writes per project. A slow response must never mark a newer edit as saved.
+  const executeSave = useCallback((target: Project, forceOverwrite = false) => {
+    const id = target.id
+    if (activeProject.current === target) {
       setSaveStatus('saving')
       setSavedAtLabel(isLegacy ? 'Saving...' : 'Đang lưu...')
       setSaveError(null)
+    }
+    const task = (writes.current.get(id) ?? Promise.resolve()).then(async () => {
       const res = await saveProjectLocally(target, {
-        expectedRevision: lastSavedRevisionRef.current,
+        expectedRevision: revisions.current.get(id) ?? target.revision,
         forceOverwrite,
       })
-      if (res.conflict) {
-        setSaveStatus('conflict')
-        setSaveError(res.error || 'Xung đột phiên bản giữa các tab')
-        setSavedAtLabel('Xung đột')
-        return
-      }
+      if (res.ok) revisions.current.set(id, res.revision)
+      if (activeProject.current !== target) return
       if (!res.ok) {
-        setSaveStatus('error')
+        setSaveStatus(res.conflict ? 'conflict' : 'error')
         setSaveError(res.error || 'Lưu thất bại')
-        setSavedAtLabel('Lỗi lưu')
+        setSavedAtLabel(res.conflict ? 'Xung đột' : 'Lỗi lưu')
         return
       }
-      lastSavedRevisionRef.current = res.revision
       setSaveStorage(res.storage)
       setSaveStatus('saved')
-      setSavedAtLabel(isLegacy ? 'Saved locally' : 'Đã lưu')
-      setProjectsList((prev) => {
-        const idx = prev.findIndex((p) => p.id === target.id)
-        if (idx >= 0) {
-          const next = [...prev]
-          next[idx] = { ...target, revision: res.revision }
-          return next
-        }
-        return [{ ...target, revision: res.revision }, ...prev]
-      })
-    },
-    [isLegacy]
-  )
+      setSavedAtLabel(res.storage === 'local' ? 'Đã lưu trên thiết bị' : 'Đã lưu')
+    }).catch(() => {
+      if (activeProject.current === target) setSaveStatus('error')
+    }).finally(() => {
+      if (writes.current.get(id) === task) writes.current.delete(id)
+    })
+    writes.current.set(id, task)
+    return task
+  }, [isLegacy])
 
-  // Auto-save active project locally (debounced, with dirty/saving/saved/error/conflict)
+  const pendingSave = useRef<Project | null>(null)
   useEffect(() => {
-    if (skipNextAutoSaveRef.current) {
-      skipNextAutoSaveRef.current = false
-      return
+    if (pendingSave.current && pendingSave.current.id !== project.id) {
+      void executeSave(pendingSave.current)
+      pendingSave.current = null
     }
+    if (lastProject.current === project && pendingSave.current !== project) return
+    lastProject.current = project
+    pendingSave.current = project
+    setProjectsList(prev => [project, ...prev.filter(p => p.id !== project.id)])
     setSaveStatus('unsaved')
     setSavedAtLabel(isLegacy ? 'Saving...' : 'Chưa lưu')
     const timer = setTimeout(() => {
+      pendingSave.current = null
       void executeSave(project)
     }, 450)
     return () => clearTimeout(timer)
   }, [project, executeSave, isLegacy])
 
-  // Warn on page unload if unsaved changes exist (G02)
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (saveStatus === 'unsaved' || saveStatus === 'saving' || saveStatus === 'error') {
+      if (saveStatus !== 'saved' || writes.current.size > 0) {
         e.preventDefault()
         e.returnValue = ''
       }
     }
+    const onOnline = () => {
+      if (saveStatus === 'saved' && saveStorage === 'local' && !project.media.some(m => m.src?.startsWith('blob:'))) {
+        void executeSave(project)
+      }
+    }
     window.addEventListener('beforeunload', onBeforeUnload)
-    return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [saveStatus])
+    window.addEventListener('online', onOnline)
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [saveStatus, saveStorage, project, executeSave])
 
   // On narrow desktops (<1180px), keep stage roomy when opening left vs right drawer
   // On mobile (<768px), open the mobile bottom sheets instead of hidden desktop drawers
@@ -904,26 +927,69 @@ export function App() {
     commitProject,
   ])
 
-  const syncClipSourceAfterUpload = useCallback(
-    (assetId: string, oldSrc: string, newSrc: string, mediaMeta?: UploadedMediaMeta) => {
-      if ((!newSrc || oldSrc === newSrc) && !mediaMeta) return
-      setProject((prev) =>
-        syncMediaAssetMetadata(prev, assetId, {
-          oldSrc,
-          newSrc: newSrc && newSrc !== oldSrc ? newSrc : undefined,
-          duration: mediaMeta?.duration,
-          durationVerified: mediaMeta?.duration ? true : undefined,
-          width: mediaMeta?.width,
-          height: mediaMeta?.height,
-          hasAudio: mediaMeta?.hasAudio,
-          ...(newSrc && newSrc !== oldSrc
-            ? { storedLocally: true, uploadStatus: 'synced' as const, uploadProgress: 100 }
-            : {}),
+  const backgroundProjects = useRef(projectsList)
+  backgroundProjects.current = projectsList
+  const updateMedia = useCallback((transform: (p: Project) => Project) => {
+    setProject(transform)
+    setPast(history => history.map(transform))
+    setFuture(history => history.map(transform))
+    // Uploads can finish after the user opens a different project.
+    const inactive = backgroundProjects.current.filter(p => p.id !== activeProject.current.id)
+    for (const previous of inactive) {
+      const next = transform(previous)
+      if (next === previous) continue
+      backgroundProjects.current = backgroundProjects.current.map(p => p.id === next.id ? next : p)
+      setProjectsList(list => list.map(p => p.id === next.id ? next : p))
+      void executeSave(next)
+    }
+  }, [executeSave])
+
+  const uploadAsset = useCallback(async (asset: MediaAsset, file: File) => {
+    const { id, src } = asset
+    let lastPct = -1
+    const uploaded = await queueUpload(() => uploadMediaWithProgress(file, {
+      localUrl: src,
+      verifiedMeta: asset.durationVerified
+        ? { duration: asset.duration, width: asset.width, height: asset.height, hasAudio: asset.hasAudio }
+        : undefined,
+      onProgress: pct => {
+        if (pct < 100 && pct - lastPct < 5) return
+        lastPct = pct
+        setUploadProgress(prev => ({ ...prev, [id]: pct }))
+      },
+    }))
+    setUploadProgress(prev => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    if (uploaded.storedLocally && uploaded.url !== src) {
+      const meta = uploaded.mediaMeta
+      updateMedia(prev => {
+        if (!prev.media.some(m => m.id === id && m.src === src)) return prev
+        return syncMediaAssetMetadata(prev, id, {
+          oldSrc: src, newSrc: uploaded.url, ...meta,
+          durationVerified: meta?.duration ? true : undefined,
+          storedLocally: true, uploadStatus: 'synced', uploadProgress: 100,
         })
-      )
-    },
-    []
-  )
+      })
+      forgetPendingFile(src)
+    } else {
+      const error = uploaded.error || 'Chưa đồng bộ được tệp.'
+      updateMedia(prev => updateAsset(prev, id, src, {
+        uploadStatus: 'local-only', uploadProgress: 0, errorMessage: error,
+      }))
+      toast.error(`${file.name} · ${error} Chọn Thử lại trong thư viện.`)
+    }
+  }, [updateMedia])
+
+  const handleRetryMedia = (id: string) => {
+    const asset = project.media.find(m => m.id === id)
+    const file = asset && pendingFile(asset.src)
+    if (!asset || !file || asset.status === 'error') return setDiagnosticsOpen(true)
+    setProject(prev => updateAsset(prev, id, asset.src, { uploadStatus: 'uploading', errorMessage: undefined }))
+    void uploadAsset(asset, file)
+  }
 
   const handleMediaMetadataResolved = useCallback(
     (src: string, meta: { duration: number; width?: number; height?: number }) => {
@@ -959,13 +1025,16 @@ export function App() {
     []
   )
 
-  const handleImportFiles = async (files: FileList) => {
+  const handleImportFiles = async (files: FileList | File[], backgroundClipId?: string) => {
     const fileList = Array.from(files)
     await Promise.all(
-      fileList.map(async (file) => {
+      fileList.map(file => queueProbe(async () => {
+        const reason = mediaFileError(file, maxUploadMb)
+        if (reason) { toast.error(`${file.name} · ${reason}`); return }
+        if (activeProject.current.id !== project.id) return
         const tempId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
         const kind = resolveMediaKind(file)
-        const localUrl = URL.createObjectURL(file)
+        const localUrl = createMediaUrl(file)
 
         // Show asset immediately backed by local ObjectURL while metadata is probed
         const readingAsset: MediaAsset = {
@@ -982,8 +1051,12 @@ export function App() {
           fileSize: file.size,
           createdAt: new Date().toISOString(),
         }
-        skipNextAutoSaveRef.current = true
-        setProject((prev) => ({ ...prev, media: [readingAsset, ...prev.media] }))
+        commitProject(prev => {
+          const next = { ...prev, media: [readingAsset, ...prev.media] }
+          return backgroundClipId ? updateClipInProject(next, backgroundClipId, clip => ({
+            ...clip, changeBg: { ...clip.changeBg!, mode: 'image', imageSrc: localUrl },
+          })) : next
+        })
 
         try {
           let dur = 5
@@ -1027,130 +1100,86 @@ export function App() {
             createdAt: readingAsset.createdAt,
           }
 
-          commitProject((prev) => {
-            const replaced = {
-              ...prev,
-              media: prev.media.map((m) => (m.id === tempId ? readyAsset : m)),
-            }
-            return durationVerified
-              ? syncMediaAssetMetadata(replaced, tempId, {
-                  duration: dur,
-                  durationVerified: true,
-                  width: dims.width,
-                  height: dims.height,
-                })
-              : replaced
-          })
+          updateMedia(prev => updateAsset(prev, tempId, localUrl, readyAsset))
           toast.success(`Đã nhập ${file.name} — có thể chỉnh sửa ngay`)
+          void uploadAsset(readyAsset, file)
 
-          // Sample video thumbnail in parallel without blocking timeline editing
           if (kind === 'video') {
-            void sampleVideoThumbnail(localUrl, dur).then((info) => {
+            void sampleVideoThumbnail(localUrl, dur).then(info => {
               if (!info.thumb && !info.width && !info.height) return
-              skipNextAutoSaveRef.current = true
-              setProject((prev) => ({
-                ...prev,
-                media: prev.media.map((m) =>
-                  m.id === tempId
-                    ? {
-                        ...m,
-                        thumbnail: info.thumb ?? m.thumbnail,
-                        width: info.width || m.width,
-                        height: info.height || m.height,
-                      }
-                    : m
-                ),
-              }))
+              updateMedia(prev => {
+                const asset = prev.media.find(m => m.id === tempId)
+                if (!asset || (asset.src !== localUrl && resolveFastMediaSrc(asset.src) !== localUrl)) return prev
+                return updateAsset(prev, tempId, asset.src, {
+                  thumbnail: info.thumb ?? asset.thumbnail,
+                  width: info.width || asset.width, height: info.height || asset.height,
+                })
+              })
             })
           }
-
-          // Extract lightweight waveform in background only up to 12MB so large videos stay fast
-          if ((kind === 'audio' || kind === 'video') && file.size <= 12 * 1024 * 1024) {
+          if (kind !== 'image' && file.size <= 12 * 1024 * 1024) {
             void extractAudioWaveformPeaks(localUrl, 48, {
-              maxBytes: 12 * 1024 * 1024,
-              timeoutMs: 2500,
-            }).then((wf) => {
+              maxBytes: 12 * 1024 * 1024, timeoutMs: 2500,
+            }).then(wf => {
               if (!wf) return
-              const detectedAudio = kind === 'audio' || wf.some((v) => v > 0.08)
-              skipNextAutoSaveRef.current = true
-              setProject((prev) => ({
-                ...prev,
-                media: prev.media.map((m) =>
-                  m.id === tempId ? { ...m, waveform: wf, hasAudio: detectedAudio } : m
-                ),
-              }))
+              updateMedia(prev => {
+                const asset = prev.media.find(m => m.id === tempId)
+                if (!asset || resolveFastMediaSrc(asset.src) !== localUrl) return prev
+                return updateAsset(prev, tempId, asset.src, { waveform: wf, hasAudio: true })
+              })
             })
           }
-
-          // Upload to server in background with parallel chunking + verified metadata headers
-          let lastReportedPct = -1
-          void uploadMediaWithProgress(file, {
-            localUrl,
-            verifiedMeta: durationVerified
-              ? { duration: dur, width: dims.width, height: dims.height, hasAudio }
-              : undefined,
-            onProgress: (pct) => {
-              if (pct < 100 && pct - lastReportedPct < 10) return
-              lastReportedPct = pct
-              skipNextAutoSaveRef.current = true
-              setProject((prev) => ({
-                ...prev,
-                media: prev.media.map((m) =>
-                  m.id === tempId ? { ...m, uploadProgress: pct, uploadStatus: 'uploading' } : m
-                ),
-              }))
-            },
-          }).then((uploaded) => {
-            if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
-              registerLocalMediaBlobUrl(uploaded.url, localUrl)
-              syncClipSourceAfterUpload(tempId, localUrl, uploaded.url, uploaded.mediaMeta)
-            } else {
-              if (uploaded.mediaMeta) {
-                syncClipSourceAfterUpload(tempId, localUrl, localUrl, uploaded.mediaMeta)
-              } else {
-                skipNextAutoSaveRef.current = true
-              }
-              setProject((prev) => ({
-                ...prev,
-                media: prev.media.map((m) =>
-                  m.id === tempId ? { ...m, uploadStatus: 'local-only', uploadProgress: 100 } : m
-                ),
-              }))
-            }
-          })
         } catch {
-          setProject((prev) => ({
-            ...prev,
-            media: prev.media.map((m) =>
-              m.id === tempId ? { ...m, status: 'error', uploadStatus: 'error', errorMessage: 'Không đọc được tệp' } : m
-            ),
+          updateMedia(prev => updateAsset(prev, tempId, localUrl, {
+            status: 'error', uploadStatus: 'error', errorMessage: 'Không đọc được tệp',
           }))
           toast.error(`Lỗi khi đọc tệp ${file.name}`)
         }
-      })
+      }))
     )
   }
 
   const handleRelinkMedia = async (assetId: string, file: File) => {
-    const localUrl = URL.createObjectURL(file)
+    const asset = project.media.find(m => m.id === assetId)
+    const reason = mediaFileError(file, maxUploadMb)
+    if (reason) return void toast.error(reason)
+    if (!asset || asset.kind !== resolveMediaKind(file)) return void toast.error('Hãy chọn tệp cùng loại với nguồn cũ.')
+    const localUrl = createMediaUrl(file)
     let dur: number | undefined
-    const kind = resolveMediaKind(file)
-    if (kind === 'video' || kind === 'audio') {
-      const probe = await probeMediaMetadata(kind, localUrl, file)
-      if (probe.verified && probe.duration && probe.duration > 0) {
-        dur = probe.duration
+    if (asset.kind === 'image') {
+      try {
+        await probeImageSize(localUrl)
+      } catch {
+        forgetPendingFile(localUrl)
+        URL.revokeObjectURL(localUrl)
+        return void toast.error('Không đọc được ảnh thay thế.')
       }
+    } else {
+      const probe = await probeMediaMetadata(asset.kind, localUrl, file)
+      if (probe.verified && probe.duration && probe.duration > 0) dur = probe.duration
     }
-    commitProject((prev) => relinkMediaAsset(prev, assetId, localUrl, file.name, dur))
-    setBrokenMediaIds((prev) => prev.filter((id) => id !== assetId))
+    if (activeProject.current.id !== project.id) {
+      forgetPendingFile(localUrl)
+      URL.revokeObjectURL(localUrl)
+      return
+    }
+    const patch = { fileSize: file.size, storedLocally: false, uploadStatus: 'uploading' as const, uploadProgress: 0 }
+    commitProject(prev => updateAsset(relinkMediaAsset(prev, assetId, localUrl, file.name, dur), assetId, localUrl, patch))
+    setBrokenMediaIds(prev => prev.filter(id => id !== assetId))
     toast.success(`Đã liên kết lại nguồn: ${file.name}`)
+    void uploadAsset({ ...asset, ...patch, src: localUrl, duration: dur || asset.duration, durationVerified: !!dur, width: undefined, height: undefined }, file)
+  }
 
-    void uploadMediaWithProgress(file, { localUrl }).then((uploaded) => {
-      if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
-        registerLocalMediaBlobUrl(uploaded.url, localUrl)
-        syncClipSourceAfterUpload(assetId, localUrl, uploaded.url, uploaded.mediaMeta)
-      }
-    })
+  const handleDeleteMedia = (id: string) => {
+    const asset = project.media.find(m => m.id === id)
+    if (!asset) return
+    const used = (clip: Clip): boolean => clip.mediaId === id || clip.src === asset.src ||
+      clip.changeBg?.imageSrc === asset.src || !!clip.compoundChildren?.some(used)
+    if (project.tracks.some(track => track.clips.some(used))) {
+      toast.info('Tệp đang được sử dụng. Hãy bỏ khỏi timeline hoặc nền trước khi xóa.')
+      return
+    }
+    commitProject(prev => ({ ...prev, media: prev.media.filter(m => m.id !== id) }))
   }
 
   const handleInsertMediaToTimeline = (asset: MediaAsset) => {
@@ -1942,7 +1971,10 @@ export function App() {
 
   const handleReplaceClipFile = useCallback(
     async (clipId: string, file: File) => {
-      const localUrl = URL.createObjectURL(file)
+      const reason = mediaFileError(file, maxUploadMb)
+      if (reason) return void toast.error(reason)
+      const owner = activeProject.current.id
+      const localUrl = createMediaUrl(file)
       const kind = resolveMediaKind(file)
       let dur = 5
       let durationVerified = kind === 'image'
@@ -1954,6 +1986,11 @@ export function App() {
         } else {
           durationVerified = false
         }
+      }
+      if (activeProject.current.id !== owner) {
+        forgetPendingFile(localUrl)
+        URL.revokeObjectURL(localUrl)
+        return
       }
       const assetId = `media-rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       const newAsset: MediaAsset = {
@@ -1976,14 +2013,9 @@ export function App() {
       }))
       toast.success(`Đã thay thế clip bằng ${file.name}`)
 
-      void uploadMediaWithProgress(file, { localUrl }).then((uploaded) => {
-        if (uploaded.storedLocally && uploaded.url && uploaded.url !== localUrl) {
-          registerLocalMediaBlobUrl(uploaded.url, localUrl)
-          syncClipSourceAfterUpload(assetId, localUrl, uploaded.url, uploaded.mediaMeta)
-        }
-      })
+      void uploadAsset(newAsset, file)
     },
-    [commitProject, syncClipSourceAfterUpload]
+    [commitProject, uploadAsset, maxUploadMb]
   )
 
   const handleToggleClipOverlay = useCallback(
@@ -2120,7 +2152,7 @@ export function App() {
             ),
           })),
         }).project
-        commitProject(imported)
+        loadProjectIntoEditor(imported)
         setProjectsList((prev) => [imported, ...prev.filter((p) => p.id !== imported.id)])
         setViewMode('editor')
         toast.success('Đã nhập bản nháp CapCut!')
@@ -2148,7 +2180,7 @@ export function App() {
       const parsed = JSON.parse(await file.text())
       const { project: migratedProj, warnings } = migrateProjectToV2(parsed)
       const imported: Project = {
-        ...migratedProj,
+        ...restoreDraftMedia(migratedProj),
         id: crypto.randomUUID ? crypto.randomUUID() : `proj-${Date.now()}`,
         updatedAt: new Date().toISOString(),
       }
@@ -2207,7 +2239,9 @@ export function App() {
       setCurrentTime(0)
       selectSingleClip(nextProj.tracks.flatMap((t) => t.clips)[0]?.id ?? null)
     }
-    void deleteProjectLocally(id)
+    if (pendingSave.current?.id === id) pendingSave.current = null
+    if (project.id === id && remaining.length === 0) handleCreateProject()
+    void (writes.current.get(id) ?? Promise.resolve()).then(() => deleteProjectLocally(id))
   }
 
   const handleAspectRatioChange = (ratio: AspectRatio) => {
@@ -2247,19 +2281,18 @@ export function App() {
           onCreateProject={handleCreateProject}
           onCreateDemoProject={handleCreateDemoProject}
           onRenameProject={(id, name) => {
-            setProjectsList((prev) =>
-              prev.map((p) => {
-                if (p.id !== id) return p
-                const updated = { ...p, name, updatedAt: new Date().toISOString() }
-                void saveProjectLocally(updated)
-                return updated
-              })
-            )
-            if (project.id === id) setProject((p) => ({ ...p, name }))
+            const original = projectsList.find(p => p.id === id)
+            if (!original) return
+            const updated = { ...original, name, updatedAt: new Date().toISOString() }
+            if (project.id === id) setProject(updated)
+            else {
+              setProjectsList(prev => prev.map(p => p.id === id ? updated : p))
+              void executeSave(updated)
+            }
           }}
           onDuplicateProject={(proj) => {
             const copy = duplicateProjectRecord(proj)
-            void saveProjectLocally(copy)
+            void executeSave(copy)
             setProjectsList((prev) => [copy, ...prev])
             toast.success(`Đã nhân bản "${proj.name}"`)
           }}
@@ -2275,7 +2308,7 @@ export function App() {
 
   const mobileTabs = isLegacy ? SIDEBAR_TABS : CAPCUT_SIDEBAR_TABS
   const activeTabMeta = mobileTabs.find((t) => t.id === activeAssetTab) || mobileTabs[0]
-  const recoverySnapshot = loadRecoverySnapshot(project.id)
+  const recoverySnapshot = diagnosticsOpen ? loadRecoverySnapshot(project.id) : null
 
   // ==================== LEGACY LAYOUT (ROLLBACK PATH) ====================
   if (isLegacy) {
@@ -2317,13 +2350,17 @@ export function App() {
         <div className={isMobile ? 'h-[34dvh] min-h-[205px] max-h-[340px] shrink-0 flex overflow-hidden' : 'flex-1 min-h-0 flex overflow-hidden'}>
           {!isMobile && (
             <AssetSidebar
-              media={project.media}
+              media={sidebarMedia}
               project={project}
               selectedClip={selectedClip}
               uiPrefs={uiPrefs}
               activeTab={activeAssetTab}
               onTabChange={setActiveAssetTab}
               onImportFiles={handleImportFiles}
+              onRetryMedia={handleRetryMedia}
+              maxUploadMb={maxUploadMb}
+              onDeleteMediaAsset={handleDeleteMedia}
+              onRelinkMedia={handleRelinkMedia}
               onAddMediaAsset={(asset) => commitProject((p) => ({ ...p, media: [asset, ...p.media] }))}
               onInsertMediaToTimeline={handleInsertMediaToTimeline}
               onAddColorClip={handleAddColorClip}
@@ -2364,6 +2401,7 @@ export function App() {
           />
           {!isMobile && (
             <InspectorPanel
+              onBackgroundFile={(id, file) => void handleImportFiles([file], id)}
               clip={selectedClip}
               project={project}
               uiPrefs={uiPrefs}
@@ -2465,7 +2503,7 @@ export function App() {
       {!isMobile && (
         <AssetSidebar
           renderMode="rail-only"
-          media={project.media}
+          media={sidebarMedia}
           project={project}
           selectedClip={selectedClip}
           uiPrefs={uiPrefs}
@@ -2510,7 +2548,10 @@ export function App() {
           saveError={saveError}
           canvasTool={canvasTool}
           canvasZoom={canvasZoom}
-          onRetrySave={() => void executeSave(project, saveStatus === 'conflict')}
+          onRetrySave={() => {
+            const conflict = saveStatus === 'conflict'
+            if (!conflict || window.confirm('Ghi đè bản lưu mới hơn bằng dự án đang mở?')) void executeSave(project, conflict)
+          }}
           onChangeCanvasTool={setCanvasTool}
           onChangeCanvasZoom={setCanvasZoom}
           onUpdateUiPrefs={updateUiPrefs}
@@ -2561,7 +2602,7 @@ export function App() {
           {!isMobile && (
             <AssetSidebar
               renderMode="drawer-only"
-              media={project.media}
+              media={sidebarMedia}
               project={project}
               selectedClip={selectedClip}
               uiPrefs={uiPrefs}
@@ -2571,13 +2612,9 @@ export function App() {
               onTabChange={setActiveAssetTab}
               onOpenShortcuts={() => setShortcutsOpen(true)}
               onImportFiles={handleImportFiles}
-              onRetryMedia={() => setDiagnosticsOpen(true)}
-              onDeleteMediaAsset={(assetId) =>
-                commitProject((prev) => ({
-                  ...prev,
-                  media: prev.media.filter((m) => m.id !== assetId),
-                }))
-              }
+              onRetryMedia={handleRetryMedia}
+              maxUploadMb={maxUploadMb}
+              onDeleteMediaAsset={handleDeleteMedia}
               onRelinkMedia={handleRelinkMedia}
               onAddMediaAsset={(asset) => commitProject((p) => ({ ...p, media: [asset, ...p.media] }))}
               onInsertMediaToTimeline={handleInsertMediaToTimeline}
@@ -2670,6 +2707,7 @@ export function App() {
 
           {!isMobile && (
             <InspectorPanel
+              onBackgroundFile={(id, file) => void handleImportFiles([file], id)}
               clip={selectedClip}
               project={project}
               uiPrefs={uiPrefs}
@@ -2811,13 +2849,17 @@ export function App() {
                 {mobileSheet === 'assets' ? (
                   <AssetSidebar
                     embedded
-                    media={project.media}
+                    media={sidebarMedia}
                     project={project}
                     selectedClip={selectedClip}
                     uiPrefs={uiPrefs}
                     activeTab={activeAssetTab}
                     onTabChange={setActiveAssetTab}
                     onImportFiles={handleImportFiles}
+                    onRetryMedia={handleRetryMedia}
+                    maxUploadMb={maxUploadMb}
+                    onDeleteMediaAsset={handleDeleteMedia}
+                    onRelinkMedia={handleRelinkMedia}
                     onAddMediaAsset={(asset) => commitProject((p) => ({ ...p, media: [asset, ...p.media] }))}
                     onInsertMediaToTimeline={handleInsertMediaToTimeline}
                     onAddColorClip={handleAddColorClip}
@@ -2834,6 +2876,7 @@ export function App() {
                   />
                 ) : (
                   <InspectorPanel
+                    onBackgroundFile={(id, file) => void handleImportFiles([file], id)}
                     embedded
                     clip={selectedClip}
                     project={project}

@@ -119,6 +119,7 @@ interface AssetSidebarProps {
   onTabChange?: (tab: SidebarTab) => void
   onOpenShortcuts?: () => void
   onImportFiles: (files: FileList) => void
+  maxUploadMb?: number
   onRetryMedia?: (assetId: string) => void
   onDeleteMediaAsset?: (assetId: string) => void
   onRelinkMedia?: (assetId: string, file: File) => void
@@ -205,6 +206,7 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
   onTabChange,
   onOpenShortcuts,
   onImportFiles,
+  maxUploadMb,
   onRetryMedia,
   onDeleteMediaAsset,
   onRelinkMedia,
@@ -438,6 +440,7 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
           duration: dur,
           waveform: peaks || Array.from({ length: 36 }, (_, i) => 0.2 + Math.abs(Math.sin(i * 0.7)) * 0.7),
           storedLocally: uploaded.storedLocally,
+          uploadStatus: uploaded.storedLocally ? 'synced' : 'local-only',
           origin: 'uploaded',
           status: 'ready',
           createdAt: new Date().toISOString(),
@@ -558,6 +561,9 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                   {media.map((asset) => (
                     <div key={asset.id} className="rounded-lg bg-[#222227] border border-white/[0.08] p-1.5 flex items-center justify-between gap-1">
                       <span className="text-[11px] text-zinc-200 truncate">{asset.name}</span>
+                      {asset.uploadStatus === 'local-only' && onRetryMedia && (
+                        <button type="button" onClick={() => onRetryMedia(asset.id)} title={asset.errorMessage} className="text-xs text-amber-300">Retry</button>
+                      )}
                       <button onClick={() => onInsertMediaToTimeline(asset)} disabled={asset.status === 'error' || asset.status === 'reading'} className="cursor-pointer disabled:opacity-35 w-5 h-5 rounded bg-[#00E5FF] text-[#111113] flex items-center justify-center"><Plus className="w-3.5 h-3.5" /></button>
                     </div>
                   ))}
@@ -792,7 +798,7 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                 >
                   <Upload className="w-5 h-5 text-[#00C4CC] mx-auto mb-1" />
                   <div className="text-xs font-semibold">Thả tệp hoặc nhấn để tải lên</div>
-                  <div className="text-[10px] opacity-65 mt-0.5">Video, Âm thanh, Hình ảnh (lưu cục bộ)</div>
+                  <div className="text-[10px] opacity-65 mt-0.5">Video, âm thanh, hình ảnh{maxUploadMb ? ` · Tối đa ${maxUploadMb} MB/tệp` : ''}</div>
                   <input
                     type="file"
                     multiple
@@ -818,8 +824,8 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                           className="group relative rounded-[8px] border overflow-hidden hover:border-[#00C4CC] transition-colors"
                         >
                           <div className="w-full h-[83px] bg-black/85 flex items-center justify-center overflow-hidden relative">
-                            {asset.thumbnail ? (
-                              <img src={asset.thumbnail} alt={asset.name} className="w-full h-full object-cover" />
+                            {asset.thumbnail || asset.kind === 'image' ? (
+                              <img src={asset.thumbnail || asset.src} alt={asset.name} className="w-full h-full object-cover" />
                             ) : asset.kind === 'video' ? (
                               <video src={asset.src} preload="metadata" className="w-full h-full object-cover" muted />
                             ) : (
@@ -848,10 +854,10 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                             )}
                             {asset.status === 'ready' && asset.uploadStatus === 'local-only' && (
                               <span
-                                title="Đang dùng bộ nhớ tạm trình duyệt để chỉnh sửa tức thì"
+                                title={asset.errorMessage || 'Chưa đồng bộ lên máy chủ'}
                                 className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-zinc-200 text-[9px]"
                               >
-                                Cục bộ
+                                Chưa đồng bộ
                               </span>
                             )}
                             {isError && (
@@ -890,8 +896,8 @@ export const AssetSidebar: React.FC<AssetSidebarProps> = ({
                           <div className="p-1.5 flex items-center justify-between gap-1">
                             <span className="text-[11px] truncate" title={asset.name}>{asset.name}</span>
                             <div className="flex items-center gap-1 shrink-0">
-                              {isError && onRetryMedia && (
-                                <button type="button" onClick={() => onRetryMedia(asset.id)} title="Thử lại" className="cursor-pointer p-1 rounded bg-amber-500/20 text-amber-600">
+                              {asset.uploadStatus === 'local-only' && onRetryMedia && (
+                                <button type="button" onClick={() => onRetryMedia(asset.id)} title={asset.errorMessage || "Thử lại"} aria-label={`Thử lại đồng bộ ${asset.name}`} className="cursor-pointer p-1 rounded bg-amber-500/20 text-amber-600">
                                   <RefreshCw className="w-3 h-3" />
                                 </button>
                               )}

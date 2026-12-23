@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 import { InspectorPanel } from './components/editor/InspectorPanel'
 import { createDefaultClip, DEFAULT_TEXT_STYLE, DEFAULT_UI_PREFS } from './types/editor'
@@ -298,6 +298,46 @@ describe('CapCut Web Vietnamese UI & Flows (T01–T23)', () => {
       expect(screen.getByText('Xóa khép khoảng')).toBeTruthy()
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('keeps the photo on the timeline while retrying a failed upload and autosaves the durable URL', async () => {
+    const name = 'Bữa sáng ở Huế.png'
+    const url = '/api/media/photo.png'
+    const saves: string[] = []
+    let uploads = 0
+    vi.stubGlobal('XMLHttpRequest', undefined)
+    vi.stubGlobal('Image', class {
+      naturalWidth = 1080
+      naturalHeight = 1920
+      onload?: () => void
+      set src(_src: string) { queueMicrotask(() => this.onload?.()) }
+    })
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === '/api/media') {
+        uploads++
+        if (uploads === 1) return new Response('', { status: 503 })
+        return Response.json({ media: { url } })
+      }
+      if (path === '/api/projects' && init?.method === 'POST') saves.push(String(init.body))
+      return Response.json({ projects: [], maxUploadMb: 128 })
+    }))
+    try {
+      const { container } = render(<App />)
+      const input = container.querySelector('input[type="file"][accept*="image/*"]')!
+      fireEvent.change(input, { target: { files: [new File(['photo'], name, { type: 'image/png' })] } })
+      const retry = await screen.findByRole('button', { name: 'Thử lại đồng bộ ' + name })
+      fireEvent.click(screen.getByRole('button', { name: 'Thêm ' + name + ' vào timeline' }))
+      expect(screen.getByRole('button', { name: 'Tỉ lệ khung hình' }).textContent).toContain('9:16')
+      fireEvent.click(retry)
+      await waitFor(() => expect(saves.length).toBeGreaterThan(0), { timeout: 4000 })
+      expect(uploads).toBe(2)
+      const saved = JSON.parse(saves.at(-1)!)
+      expect(saved.media[0]).toMatchObject({ src: url, thumbnail: url, uploadStatus: 'synced' })
+      expect(saved.tracks[0].clips[0].src).toBe(url)
+      expect(screen.queryByText('Chưa đồng bộ')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 
